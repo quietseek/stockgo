@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownUp,
   Check,
+  ChevronDown,
   Minus,
   PencilLine,
   Plus,
@@ -84,6 +85,26 @@ export const WatchlistTable: React.FC<WatchlistTableProps> = ({
   const [sortKey, setSortKey] = useState<SortKey>('order');
   const [sortDesc, setSortDesc] = useState<boolean>(true);
   const [editMode, setEditMode] = useState<boolean>(false);
+  const [filterMenuOpen, setFilterMenuOpen] = useState<boolean>(false);
+  const filterMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!filterMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (filterMenuRef.current && !filterMenuRef.current.contains(e.target as Node)) {
+        setFilterMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFilterMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [filterMenuOpen]);
 
   const handleSort = (key: SortKey) => {
     if (key === 'order') {
@@ -161,85 +182,104 @@ export const WatchlistTable: React.FC<WatchlistTableProps> = ({
 
   const hasAnyHoldingOrCleared = summary.holdingCount > 0 || summary.clearedCount > 0;
 
-  const tabs: Array<{ id: string; label: string }> = [
-    { id: 'ALL', label: '全部' },
-    ...(summary.holdingCount > 0 ? [{ id: 'HOLDING', label: `持仓 ${summary.holdingCount}` }] : []),
-    { id: 'CN', label: 'A股' },
-    { id: 'HK', label: '港股' },
-    { id: 'US', label: '美股' },
-    { id: 'FUND', label: '基金' },
-    ...(summary.clearedCount > 0 ? [{ id: 'CLEARED', label: '已清仓' }] : []),
-    ...activeGroups.map((g) => ({ id: g, label: g })),
+  const tabs: Array<{ id: string; label: string; group?: string }> = [
+    { id: 'ALL', label: '全部自选', group: '视图' },
+    ...(summary.holdingCount > 0 ? [{ id: 'HOLDING', label: `持仓中 (${summary.holdingCount})`, group: '视图' }] : []),
+    ...(summary.clearedCount > 0 ? [{ id: 'CLEARED', label: `已清仓 (${summary.clearedCount})`, group: '视图' }] : []),
+    { id: 'CN', label: 'A 股', group: '市场' },
+    { id: 'HK', label: '港股', group: '市场' },
+    { id: 'US', label: '美股', group: '市场' },
+    { id: 'FUND', label: '基金', group: '市场' },
+    ...activeGroups.map((g) => ({ id: g, label: g, group: '分组' })),
   ];
+
+  const activeTabLabel = tabs.find((t) => t.id === activeTab)?.label || '全部自选';
 
   const trimmedQuery = filterText.trim();
 
   return (
-    <section className="phone-watchlist">
-      {/* Section Header matching reference screenshot */}
-      <div className="pw-section-bar">
-        <div className="pw-section-left">
-          <span className="pw-section-title">自选</span>
-          <span className="pw-section-count num">
-            {rows.length === watchlist.length
-              ? `${watchlist.length}`
-              : `${rows.length}/${watchlist.length}`}
-          </span>
+    <section className="phone-watchlist mg-watchlist">
+      {/* MarkGo-style Sidebar Header: Category Dropdown on Left + Quiet Action Icons on Right */}
+      <div className="mg-wl-header">
+        <div className="mg-wl-filter" ref={filterMenuRef}>
           <button
             type="button"
-            className="pw-ghost-icon"
-            onClick={onRefresh}
-            title="刷新行情"
+            className={`mg-wl-filter-btn ${filterMenuOpen ? 'is-open' : ''}`}
+            onClick={() => setFilterMenuOpen((v) => !v)}
+            aria-haspopup="listbox"
+            aria-expanded={filterMenuOpen}
+            title="筛选自选分类"
           >
-            <RefreshCw size={13.5} className={quotesLoading ? 'spin' : ''} />
+            <span className="mg-wl-filter-label">{activeTabLabel}</span>
+            <span className="mg-wl-filter-count num">{rows.length}</span>
+            <ChevronDown size={12} className="mg-wl-filter-caret" />
           </button>
+
+          {filterMenuOpen && (
+            <div className="mg-wl-filter-menu" role="listbox">
+              {tabs.map((t, idx) => {
+                const prevGroup = idx > 0 ? tabs[idx - 1].group : undefined;
+                const showGroup = t.group && t.group !== prevGroup;
+                const isActive = activeTab === t.id;
+                return (
+                  <React.Fragment key={t.id}>
+                    {showGroup && <div className="mg-dropdown-section">{t.group}</div>}
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={isActive}
+                      className={`mg-dropdown-item ${isActive ? 'is-active' : ''}`}
+                      onClick={() => {
+                        setActiveTab(t.id);
+                        setFilterMenuOpen(false);
+                      }}
+                    >
+                      <span>{t.label}</span>
+                      {isActive && <Check size={12} />}
+                    </button>
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        <div className="pw-section-right">
+        <div className="mg-wl-actions">
           {watchlist.length > 0 && !hasAnyTransactions && (
             <button
               type="button"
-              className="pw-text-action"
+              className="mg-icon-btn"
               onClick={onLoadDemoTransactions}
-              title="载入演示交易流水"
+              title="载入演示持仓流水"
             >
-              演示
+              <span style={{ fontSize: 11 }}>演示</span>
             </button>
           )}
           <button
             type="button"
-            className={`pw-text-action ${editMode ? 'is-active' : ''}`}
-            onClick={() => setEditMode((v) => !v)}
+            className="mg-icon-btn"
+            onClick={() => onOpenSearch('')}
+            title="添加自选 (Ctrl+K)"
           >
-            {editMode ? (
-              <>
-                <Check size={13.5} />
-                <span>完成</span>
-              </>
-            ) : (
-              <>
-                <PencilLine size={13} />
-                <span>编辑</span>
-              </>
-            )}
+            <Plus size={14} />
+          </button>
+          <button
+            type="button"
+            className={`mg-icon-btn ${editMode ? 'is-active' : ''}`}
+            onClick={() => setEditMode((v) => !v)}
+            title={editMode ? '完成编辑' : '管理自选'}
+          >
+            {editMode ? <Check size={13.5} /> : <PencilLine size={13} />}
+          </button>
+          <button
+            type="button"
+            className="mg-icon-btn"
+            onClick={onRefresh}
+            title="刷新行情"
+          >
+            <RefreshCw size={13} className={quotesLoading ? 'spin' : ''} />
           </button>
         </div>
-      </div>
-
-      {/* Compact Horizontal Filter Pills */}
-      <div className="pw-filter-bar" role="tablist">
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === t.id}
-            className={`pw-filter-pill ${activeTab === t.id ? 'is-active' : ''}`}
-            onClick={() => setActiveTab(t.id)}
-          >
-            {t.label}
-          </button>
-        ))}
       </div>
 
       {/* Subtle 3-Column Sort Header */}

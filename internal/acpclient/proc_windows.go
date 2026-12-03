@@ -8,9 +8,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 )
+
+const createNoWindow = 0x08000000
 
 var npmCmdTargetRe = regexp.MustCompile(`"%dp0%\\([^"]+)"`)
 
@@ -50,7 +53,30 @@ func resolveWindowsExecutable(command string) string {
 }
 
 func buildPlatformCommand(ctx context.Context, command string, args []string) *exec.Cmd {
-	resolved := resolveWindowsExecutable(command)
+	trimmed := strings.TrimSpace(command)
+	// Single-line MarkGo-style command (e.g. "npx -y @agentclientprotocol/codex-acp").
+	// Split simple commands directly so .cmd shims (like npx.cmd) unwrap straight to node.exe
+	// without an intermediate cmd.exe wrapper; only fall back to cmd.exe for shell expressions.
+	if len(args) == 0 && strings.ContainsAny(trimmed, " \t") {
+		if splitExe, splitArgs, ok := splitSimpleCommandLine(trimmed); ok {
+			trimmed = splitExe
+			args = splitArgs
+		} else {
+			shell := os.Getenv("ComSpec")
+			if shell == "" {
+				shell = "cmd.exe"
+			}
+			cmd := exec.CommandContext(ctx, shell)
+			cmd.SysProcAttr = &syscall.SysProcAttr{
+				CmdLine:       `"` + shell + `" /d /s /c "` + trimmed + `"`,
+				HideWindow:    true,
+				CreationFlags: createNoWindow,
+			}
+			return cmd
+		}
+	}
+
+	resolved := resolveWindowsExecutable(trimmed)
 	ext := strings.ToLower(filepath.Ext(resolved))
 
 	var cmd *exec.Cmd
@@ -72,9 +98,24 @@ func buildPlatformCommand(ctx context.Context, command string, args []string) *e
 	}
 
 	cmd.SysProcAttr = &syscall.SysProcAttr{
-		HideWindow: true,
+		HideWindow:    true,
+		CreationFlags: createNoWindow,
 	}
 	return cmd
+}
+
+func killProcessTree(cmd *exec.Cmd) {
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	kill := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid))
+	kill.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow:    true,
+		CreationFlags: createNoWindow,
+	}
+	if kill.Run() != nil {
+		_ = cmd.Process.Kill()
+	}
 }
 
 func unwrapNodeCmdShim(cmdPath string) (string, string, bool) {

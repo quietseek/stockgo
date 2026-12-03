@@ -73,8 +73,9 @@ export const SearchStockModal: React.FC<SearchStockModalProps> = ({
   });
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-backdrop mg-sheet-backdrop" onClick={onClose}>
+      <div className="modal-panel mg-sheet-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="mg-sheet-handle" aria-hidden="true" />
         <div className="modal-header">
           <span className="modal-title">添加自选</span>
           <button className="icon-action" onClick={onClose}>

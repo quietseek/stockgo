@@ -1,0 +1,198 @@
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"stockgo/internal/model"
+)
+
+func TestStreamOpenAI_ThoughtAndText(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chat/completions" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer test-key" {
+			t.Errorf("unexpected auth header: %s", got)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(
+			"data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"先看均线\"}}]}\n\n" +
+				"data: {\"choices\":[{\"delta\":{\"content\":\"趋势偏多，\"}}]}\n\n" +
+				"data: {\"choices\":[{\"delta\":{\"content\":\"注意控制仓位。\"}}]}\n\n" +
+				"data: [DONE]\n\n",
+		))
+	}))
+	defer srv.Close()
+
+	profile := model.ProviderProfile{
+		ID:      "oai-1",
+		Name:    "OpenAI Test",
+		Kind:    model.ProviderOpenAI,
+		BaseURL: srv.URL,
+		APIKey:  "test-key",
+		Model:   "gpt-4o-mini",
+	}
+
+	var events []model.ProviderEvent
+	reply, err := streamHTTPChat(
+		context.Background(),
+		profile,
+		[]chatMsg{{Role: "user", Content: "诊断茅台"}},
+		"系统提示",
+		"sess-1",
+		func(e model.ProviderEvent) { events = append(events, e) },
+	)
+	if err != nil {
+		t.Fatalf("streamHTTPChat failed: %v", err)
+	}
+	if reply != "趋势偏多，注意控制仓位。" {
+		t.Fatalf("unexpected reply: %q", reply)
+	}
+	var gotThought, gotText bool
+	for _, e := range events {
+		if e.Type == "thought_chunk" && e.Text == "先看均线" {
+			gotThought = true
+		}
+		if e.Type == "agent_chunk" && strings.Contains(e.Text, "趋势偏多") {
+			gotText = true
+		}
+	}
+	if !gotThought || !gotText {
+		t.Fatalf("expected thought and text events, got: %+v", events)
+	}
+}
+
+func TestStreamAnthropic_ThoughtAndText(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/messages" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		if got := r.Header.Get("x-api-key"); got != "ant-key" {
+			t.Errorf("unexpected api key header: %s", got)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(
+			"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"分析盈利\"}}\n\n" +
+				"data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"建议分批止盈。\"}}\n\n",
+		))
+	}))
+	defer srv.Close()
+
+	profile := model.ProviderProfile{
+		ID:      "ant-1",
+		Name:    "Claude Test",
+		Kind:    model.ProviderAnthropic,
+		BaseURL: srv.URL,
+		APIKey:  "ant-key",
+		Model:   "claude-sonnet-4-20250514",
+	}
+
+	var thoughts, texts strings.Builder
+	reply, err := streamHTTPChat(
+		context.Background(),
+		profile,
+		[]chatMsg{{Role: "user", Content: "复盘持仓"}},
+		"",
+		"sess-2",
+		func(e model.ProviderEvent) {
+			if e.Type == "thought_chunk" {
+				thoughts.WriteString(e.Text)
+			}
+			if e.Type == "agent_chunk" {
+				texts.WriteString(e.Text)
+			}
+		},
+	)
+	if err != nil {
+		t.Fatalf("streamAnthropic failed: %v", err)
+	}
+	if thoughts.String() != "分析盈利" || reply != "建议分批止盈。" {
+		t.Fatalf("unexpected anthropic output: thought=%q reply=%q", thoughts.String(), reply)
+	}
+}
+
+func TestStreamGemini_Text(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.URL.Path, "gemini-2.5-flash:streamGenerateContent") {
+			t.Errorf("unexpected gemini path: %s", r.URL.Path)
+		}
+		if got := r.Header.Get("x-goog-api-key"); got != "gem-key" {
+			t.Errorf("unexpected gemini key header: %s", got)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(
+			"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"先看大盘\",\"thought\":true}]}}]}\n\n" +
+				"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"大盘震荡上行。\"}]}}]}\n\n",
+		))
+	}))
+	defer srv.Close()
+
+	profile := model.ProviderProfile{
+		ID:      "gem-1",
+		Name:    "Gemini Test",
+		Kind:    model.ProviderGemini,
+		BaseURL: srv.URL,
+		APIKey:  "gem-key",
+		Model:   "gemini-2.5-flash",
+	}
+
+	var thoughts strings.Builder
+	reply, err := streamHTTPChat(
+		context.Background(),
+		profile,
+		[]chatMsg{{Role: "user", Content: "今日盘面"}},
+		"",
+		"sess-3",
+		func(e model.ProviderEvent) {
+			if e.Type == "thought_chunk" {
+				thoughts.WriteString(e.Text)
+			}
+		},
+	)
+	if err != nil {
+		t.Fatalf("streamGemini failed: %v", err)
+	}
+	if thoughts.String() != "先看大盘" || reply != "大盘震荡上行。" {
+		t.Fatalf("unexpected gemini output: thought=%q reply=%q", thoughts.String(), reply)
+	}
+}
+
+func TestExtractPortfolioFromImage_OpenAI(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		resp := map[string]any{
+			"choices": []map[string]any{
+				{
+					"message": map[string]any{
+						"content": `{"kind":"holdings","items":[{"name":"贵州茅台","code":"600519","market":"CN","assetType":"stock","txType":"buy","shares":100,"price":1500,"currency":"CNY"}]}`,
+					},
+				},
+			},
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer srv.Close()
+
+	svc := NewProviderService(nil)
+	profile := model.ProviderProfile{
+		ID:             "vision-1",
+		Name:           "Vision OpenAI",
+		Kind:           model.ProviderOpenAI,
+		BaseURL:        srv.URL,
+		APIKey:         "sk-vision",
+		Model:          "gpt-4o",
+		SupportsVision: true,
+	}
+
+	res, err := svc.ExtractPortfolioFromImage(profile, "data:image/png;base64,iVBORw0KGgo=", "image/png", "holdings")
+	if err != nil {
+		t.Fatalf("ExtractPortfolioFromImage failed: %v", err)
+	}
+	if res.Kind != "holdings" || len(res.Items) != 1 || res.Items[0].Code != "600519" {
+		t.Fatalf("unexpected image result: %+v", res)
+	}
+}

@@ -11,7 +11,7 @@ info:
   description: "StockGo" # Also used as Windows FileDescription / Open with display name
   copyright: "© 2026 quietseek" # Copyright text
   comments: "iTab 风格自选股收益看板与 ACP AI 洞察桌面应用" # Comments
-  version: "0.1.0" # The application version
+  version: "0.2.0" # The application version
   # cfBundleIconName: "appicon" # The macOS icon name in Assets.car icon bundles (optional)
   #                               # Should match the name of your .icon file without the extension
   #                               # If not set and Assets.car exists, defaults to "appicon"

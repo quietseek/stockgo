@@ -44,6 +44,83 @@ export interface FxRates {
   source: string;
 }
 
+export type ProviderKind = 'acp' | 'openai' | 'anthropic' | 'gemini';
+
+export interface ProviderProfile {
+  id: string;
+  name: string;
+  kind: ProviderKind;
+  // Cloud HTTP API fields
+  baseUrl?: string;
+  apiKey?: string;
+  model?: string;
+  supportsVision?: boolean;
+  enableMarketTools?: boolean;
+  // Local ACP fields
+  agentPreset?: string;
+  command?: string;
+  args?: string[];
+  installed?: boolean;
+  workDir?: string;
+  env?: Record<string, string | undefined>;
+  attachStockMcp?: boolean;
+  stockMcpCommand?: string;
+  stockMcpArgs?: string[];
+  autoApproveReadTools?: boolean;
+}
+
+export interface ACPAgentPreset {
+  id: string;
+  name: string;
+  command: string;
+  description: string;
+}
+
+/** Built-in ACP Agent presets aligned with MarkGo's zero-config single-command pattern. */
+export const ACP_AGENT_PRESETS: ACPAgentPreset[] = [
+  { id: 'claude', name: 'Claude Code', command: 'npx -y @agentclientprotocol/claude-agent-acp', description: 'Anthropic 的编程 Agent' },
+  { id: 'codex', name: 'Codex', command: 'npx -y @agentclientprotocol/codex-acp', description: 'OpenAI 的编程 Agent' },
+  { id: 'gemini', name: 'Gemini CLI', command: 'npx -y @google/gemini-cli --acp', description: 'Google 的命令行 Agent' },
+  { id: 'opencode', name: 'OpenCode', command: 'npx -y opencode-ai acp', description: '开源的终端编程 Agent' },
+  { id: 'qwen', name: 'Qwen Code', command: 'npx -y @qwen-code/qwen-code --acp', description: '通义千问编程 Agent' },
+  { id: 'copilot', name: 'GitHub Copilot', command: 'npx -y @github/copilot --acp', description: 'GitHub 的编程 Agent' },
+  { id: 'goose', name: 'Goose', command: 'goose acp', description: 'Block 开源的本地 Agent' },
+];
+
+export interface AppInfo {
+  name: string;
+  version: string;
+  wails: string;
+  go: string;
+  platform: string;
+  arch: string;
+  homepage: string;
+  releasesUrl: string;
+  installKind: string;
+}
+
+export interface UpdateCheck {
+  ok: boolean;
+  current?: string;
+  latest?: string;
+  hasUpdate?: boolean;
+  url?: string;
+  releaseNotes?: string;
+  error?: string;
+  installable?: boolean;
+}
+
+export interface UpdateProgress {
+  phase: 'download' | 'install' | string;
+  received: number;
+  total: number;
+}
+
+export interface InstallResult {
+  ok: boolean;
+  error?: string;
+}
+
 export interface ACPConfig {
   agentPreset: string;
   command: string;
@@ -61,10 +138,15 @@ export interface AppSettings {
   colorScheme: 'cn' | 'us';
   refreshIntervalSec: number;
   hideAmounts: boolean;
+  autoCheckUpdate?: boolean;
+  updateManifestUrl?: string;
   customGroups: string[];
   indices: IndexConfig[];
   fxRates: FxRates;
   acp: ACPConfig;
+  providers: ProviderProfile[];
+  activeProviderId: string;
+  visionProviderId: string;
 }
 
 export interface InsightRecord {
@@ -139,10 +221,40 @@ export interface ACPEvent {
   status?: ACPStatus | null;
 }
 
+export interface ProviderStatus {
+  providerId: string;
+  providerName: string;
+  kind: ProviderKind;
+  connected: boolean;
+  busy: boolean;
+  model: string;
+  sessionId: string;
+  toolsEnabled: boolean;
+  lastError: string;
+}
+
+export interface ProviderEvent {
+  type: string;
+  sessionId?: string;
+  text?: string;
+  toolCallId?: string;
+  toolTitle?: string;
+  toolKind?: string;
+  toolStatus?: string;
+  toolDetail?: string;
+  stopReason?: string;
+  error?: string;
+  permissionId?: string;
+  permissionOptions?: ACPPermissionOption[];
+  status?: ProviderStatus | null;
+}
+
 export interface WindowState {
   miniMode: boolean;
   alwaysOnTop: boolean;
   maximised: boolean;
+  expanded: boolean;
+  sidebarCollapsed: boolean;
 }
 
 export interface InspectorOpenPayload {
@@ -150,6 +262,15 @@ export interface InspectorOpenPayload {
   tab: 'detail' | 'ai';
   autoAction: '' | 'diagnose' | 'portfolio' | 'market';
   requestId: string;
+}
+
+export type ChartMode = 'timeline' | '5m' | '15m' | '60m' | 'daily' | 'weekly' | 'monthly';
+export type AdjustMode = 'qfq' | 'hfq' | '';
+export type MarketStatusKind = 'pre_market' | 'open' | 'lunch_break' | 'after_hours' | 'closed';
+
+export interface OrderBookLevel {
+  price: number;
+  volume: number;
 }
 
 export interface LiveQuote {
@@ -170,10 +291,22 @@ export interface LiveQuote {
   amount: number;
   turnoverRate: number | null;
   pe: number | null;
+  peStatic?: number | null;
+  peDynamic?: number | null;
   pb: number | null;
   marketCap: number | null; // 亿元 (or native unit for HK/US)
+  circulatingMarketCap?: number | null;
   high52w: number | null;
   low52w: number | null;
+  limitUp?: number | null;
+  limitDown?: number | null;
+  volumeRatio?: number | null;
+  amplitude?: number | null;
+  avgPrice?: number | null;
+  outerVolume?: number | null;
+  innerVolume?: number | null;
+  bid?: OrderBookLevel[];
+  ask?: OrderBookLevel[];
   time: string;
   navDate?: string;
   accNav?: number;
@@ -194,22 +327,110 @@ export interface KlinePoint {
   high: number;
   low: number;
   volume: number;
+  amount?: number | null;
+  turnoverRate?: number | null;
   changePercent?: number | null;
   ma5?: number | null;
   ma10?: number | null;
   ma20?: number | null;
+  ma60?: number | null;
+  bollUpper?: number | null;
+  bollMid?: number | null;
+  bollLower?: number | null;
   macdDif?: number | null;
   macdDea?: number | null;
   macdBar?: number | null;
+  kdjK?: number | null;
+  kdjD?: number | null;
+  kdjJ?: number | null;
   rsi6?: number | null;
   rsi12?: number | null;
+  rsi24?: number | null;
 }
 
 export interface StockSignalBadge {
   type: string;
   direction: 'bullish' | 'bearish' | 'neutral';
   date: string;
+  close?: number | null;
   description: string;
+}
+
+export interface LargeOrderInfo {
+  buyLargeRatio: number;
+  buySmallRatio: number;
+  sellLargeRatio: number;
+  sellSmallRatio: number;
+}
+
+export interface DailyFundFlowPoint {
+  date: string;
+  close: number | null;
+  changePercent: number | null;
+  mainNetInflow: number | null;
+  mainNetInflowPercent: number | null;
+  superLargeNetInflow: number | null;
+  superLargeNetInflowPercent: number | null;
+  largeNetInflow: number | null;
+  largeNetInflowPercent: number | null;
+  mediumNetInflow: number | null;
+  mediumNetInflowPercent: number | null;
+  smallNetInflow: number | null;
+  smallNetInflowPercent: number | null;
+}
+
+export interface ChipSnapshot {
+  date: string;
+  profitRatio: number | null;
+  avgCost: number | null;
+  cost90Low: number | null;
+  cost90High: number | null;
+  concentration90: number | null;
+  cost70Low: number | null;
+  cost70High: number | null;
+  concentration70: number | null;
+  histogram?: {
+    prices: number[];
+    ratios: number[];
+  };
+}
+
+export interface StockAnomalyItem {
+  time: string;
+  type: string;
+  label: string;
+  price: number | null;
+  changePercent: number | null;
+  info: string;
+}
+
+export interface DividendRecord {
+  reportDate: string;
+  dividendDesc: string;
+  dividendYield: number | null;
+  exDividendDate: string;
+  assignProgress: string;
+}
+
+export interface FundProfileSummary {
+  rate: number | null;
+  minSubscription: number | null;
+  managers: Array<{ name: string; workTime: string | null; star: number | null }>;
+  allocation: {
+    date: string;
+    stockRatio: number;
+    bondRatio: number;
+    cashRatio: number;
+    otherRatio: number;
+    netAsset: number;
+  } | null;
+  stageReturns: {
+    oneMonth: number | null;
+    threeMonth: number | null;
+    sixMonth: number | null;
+    oneYear: number | null;
+  };
+  topHoldings: Array<{ code: string; marketId: string }>;
 }
 
 export interface PositionMetrics {
@@ -249,6 +470,14 @@ export interface CurrencySubtotal {
   realizedPnl: number;
   totalPnl: number;
   holdingCount: number;
+}
+
+export interface StockDailyHeatPoint {
+  date: string; // YYYY-MM-DD
+  close: number;
+  changePercent: number;
+  amount: number;
+  turnoverRate: number | null;
 }
 
 export interface PortfolioSummary {

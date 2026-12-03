@@ -3,12 +3,14 @@ package acpclient
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +46,8 @@ type ACPService struct {
 	permissions  map[string]*permissionWaiter
 	collectors   map[string]*strings.Builder
 	recentStderr []string
+	eventSink    func(model.ACPEvent)
+	connectGen   uint64
 }
 
 // NewACPService creates a new ACPService.
@@ -117,7 +121,7 @@ func (s *ACPService) DetectEnvironment() model.DetectedEnvironment {
 		codexPath = p
 		codexAvail = true
 	} else if nodeErr == nil {
-		if cachedJS := findCachedNpxPackageEntry("@agentclientprotocol", "codex-acp", filepath.Join("dist", "index.js")); cachedJS != "" {
+		if cachedJS := findValidCachedNpxPackageBin("@agentclientprotocol/codex-acp"); cachedJS != "" {
 			codexCmd = nodePath
 			codexArgs = []string{cachedJS}
 			codexPath = cachedJS
@@ -191,16 +195,28 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func findCachedNpxPackageEntry(scope, pkg, relEntry string) string {
-	cacheRoots := []string{}
+var knownNpxPackageBins = map[string]string{
+	"@agentclientprotocol/codex-acp":        "codex-acp",
+	"@agentclientprotocol/claude-agent-acp": "claude-agent-acp",
+	"@google/gemini-cli":                    "gemini",
+	"opencode-ai":                           "opencode",
+	"@qwen-code/qwen-code":                  "qwen",
+	"@github/copilot":                       "copilot",
+}
+
+func npmCacheNpxRoots() []string {
+	var cacheRoots []string
 	if localApp := os.Getenv("LOCALAPPDATA"); localApp != "" {
 		cacheRoots = append(cacheRoots, filepath.Join(localApp, "npm-cache", "_npx"))
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		cacheRoots = append(cacheRoots, filepath.Join(home, ".npm", "_npx"))
 	}
+	return cacheRoots
+}
 
-	for _, root := range cacheRoots {
+func findCachedNpxPackageEntry(scope, pkg, relEntry string) string {
+	for _, root := range npmCacheNpxRoots() {
 		entries, err := os.ReadDir(root)
 		if err != nil {
 			continue
@@ -216,6 +232,316 @@ func findCachedNpxPackageEntry(scope, pkg, relEntry string) string {
 		}
 	}
 	return ""
+}
+
+// findValidCachedNpxPackageBin locates the newest intact cached JS bin entry for an npm package
+// inside npm's `_npx` cache so repeated connects avoid network revalidation and huge re-downloads.
+func findValidCachedNpxPackageBin(pkgName string) string {
+	return findValidCachedNpxPackageBinInRoots(pkgName, npmCacheNpxRoots())
+}
+
+func findValidCachedNpxPackageBinInRoots(pkgName string, roots []string) string {
+	pkgRel := filepath.FromSlash(pkgName)
+	var bestPath string
+	var bestMod time.Time
+
+	for _, root := range roots {
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			cacheDir := filepath.Join(root, e.Name())
+			pkgDir := filepath.Join(cacheDir, "node_modules", pkgRel)
+			pkgJSONPath := filepath.Join(pkgDir, "package.json")
+			st, err := os.Stat(pkgJSONPath)
+			if err != nil || st.IsDir() {
+				continue
+			}
+			entry := resolvePackageBinEntry(pkgDir, pkgJSONPath)
+			if entry == "" {
+				continue
+			}
+			if pkgName == "@agentclientprotocol/codex-acp" && !hasIntactCodexBinary(cacheDir) {
+				continue
+			}
+			if bestPath == "" || st.ModTime().After(bestMod) {
+				bestPath = entry
+				bestMod = st.ModTime()
+			}
+		}
+	}
+	return bestPath
+}
+
+func resolvePackageBinEntry(pkgDir, pkgJSONPath string) string {
+	data, err := os.ReadFile(pkgJSONPath)
+	if err != nil {
+		return ""
+	}
+	var meta struct {
+		Bin  json.RawMessage `json:"bin"`
+		Main string          `json:"main"`
+	}
+	if err := json.Unmarshal(data, &meta); err != nil {
+		return ""
+	}
+
+	var candidates []string
+	if len(meta.Bin) > 0 {
+		var single string
+		if err := json.Unmarshal(meta.Bin, &single); err == nil && strings.TrimSpace(single) != "" {
+			candidates = append(candidates, single)
+		} else {
+			var mapped map[string]string
+			if err := json.Unmarshal(meta.Bin, &mapped); err == nil {
+				for _, v := range mapped {
+					if strings.TrimSpace(v) != "" {
+						candidates = append(candidates, v)
+					}
+				}
+			}
+		}
+	}
+	if strings.TrimSpace(meta.Main) != "" {
+		candidates = append(candidates, meta.Main)
+	}
+
+	for _, rel := range candidates {
+		full := filepath.Join(pkgDir, filepath.FromSlash(strings.TrimSpace(rel)))
+		if st, err := os.Stat(full); err == nil && !st.IsDir() {
+			return full
+		}
+	}
+	return ""
+}
+
+// hasIntactCodexBinary verifies that @openai/codex's platform native binary is fully extracted
+// so we never fast-path into a half-extracted or corrupted `_npx` cache directory.
+func hasIntactCodexBinary(cacheDir string) bool {
+	nodeModules := filepath.Join(cacheDir, "node_modules")
+	platformPkg, targetTriple, binName := codexPlatformTarget(runtime.GOOS, runtime.GOARCH)
+	if platformPkg == "" {
+		return true
+	}
+
+	// Modern @openai/codex installs a platform optional package (e.g. @openai/codex-win32-x64).
+	platDir := filepath.Join(nodeModules, "@openai", platformPkg)
+	platPkgJSON := filepath.Join(platDir, "package.json")
+	platBin := filepath.Join(platDir, "vendor", targetTriple, "bin", binName)
+	if st1, err1 := os.Stat(platPkgJSON); err1 == nil && !st1.IsDir() {
+		if st2, err2 := os.Stat(platBin); err2 == nil && !st2.IsDir() {
+			return true
+		}
+	}
+
+	// Legacy @openai/codex bundled vendor/<triple>/bin/codex directly inside @openai/codex.
+	legacyBin := filepath.Join(nodeModules, "@openai", "codex", "vendor", targetTriple, "bin", binName)
+	if st, err := os.Stat(legacyBin); err == nil && !st.IsDir() {
+		return true
+	}
+	return false
+}
+
+func codexPlatformTarget(goos, goarch string) (pkgSuffix, triple, binName string) {
+	switch goos {
+	case "windows":
+		switch goarch {
+		case "amd64":
+			return "codex-win32-x64", "x86_64-pc-windows-msvc", "codex.exe"
+		case "arm64":
+			return "codex-win32-arm64", "aarch64-pc-windows-msvc", "codex.exe"
+		}
+	case "darwin":
+		switch goarch {
+		case "amd64":
+			return "codex-darwin-x64", "x86_64-apple-darwin", "codex"
+		case "arm64":
+			return "codex-darwin-arm64", "aarch64-apple-darwin", "codex"
+		}
+	case "linux":
+		switch goarch {
+		case "amd64":
+			return "codex-linux-x64", "x86_64-unknown-linux-musl", "codex"
+		case "arm64":
+			return "codex-linux-arm64", "aarch64-unknown-linux-musl", "codex"
+		}
+	}
+	return "", "", ""
+}
+
+// splitSimpleCommandLine splits a single-line command without shell metacharacters into executable + args.
+func splitSimpleCommandLine(input string) (string, []string, bool) {
+	s := strings.TrimSpace(input)
+	if s == "" {
+		return "", nil, false
+	}
+	if strings.ContainsAny(s, "|&;<>`%$\r\n") {
+		return "", nil, false
+	}
+
+	var tokens []string
+	var cur strings.Builder
+	inSingle := false
+	inDouble := false
+	hasToken := false
+
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case inSingle:
+			if c == '\'' {
+				inSingle = false
+			} else {
+				cur.WriteByte(c)
+			}
+		case inDouble:
+			if c == '"' {
+				inDouble = false
+			} else {
+				cur.WriteByte(c)
+			}
+		default:
+			switch c {
+			case '\'':
+				inSingle = true
+				hasToken = true
+			case '"':
+				inDouble = true
+				hasToken = true
+			case ' ', '\t':
+				if hasToken {
+					tokens = append(tokens, cur.String())
+					cur.Reset()
+					hasToken = false
+				}
+			default:
+				cur.WriteByte(c)
+				hasToken = true
+			}
+		}
+	}
+	if inSingle || inDouble {
+		return "", nil, false
+	}
+	if hasToken {
+		tokens = append(tokens, cur.String())
+	}
+	if len(tokens) == 0 {
+		return "", nil, false
+	}
+	return tokens[0], tokens[1:], true
+}
+
+func isNpxCommand(cmd string) bool {
+	base := strings.ToLower(filepath.Base(strings.TrimSpace(cmd)))
+	return base == "npx" || base == "npx.cmd" || base == "npx.exe"
+}
+
+func parseUnpinnedNpxPackage(args []string) (pkgName string, extraArgs []string, ok bool) {
+	idx := 0
+	for idx < len(args) {
+		a := args[idx]
+		switch a {
+		case "-y", "--yes", "-q", "--quiet", "--no", "--no-install":
+			idx++
+		case "--":
+			idx++
+			goto doneFlags
+		default:
+			if strings.HasPrefix(a, "-") {
+				return "", nil, false
+			}
+			goto doneFlags
+		}
+	}
+
+doneFlags:
+	if idx >= len(args) {
+		return "", nil, false
+	}
+	spec := strings.TrimSpace(args[idx])
+	if spec == "" {
+		return "", nil, false
+	}
+	// If user explicitly pinned a version/tag (e.g. pkg@latest or @scope/pkg@2.13.0), keep npx.
+	checkFrom := 0
+	if strings.HasPrefix(spec, "@") {
+		slash := strings.IndexByte(spec, '/')
+		if slash <= 1 || slash == len(spec)-1 {
+			return "", nil, false
+		}
+		checkFrom = slash + 1
+	}
+	if strings.Contains(spec[checkFrom:], "@") {
+		return "", nil, false
+	}
+	return spec, append([]string(nil), args[idx+1:]...), true
+}
+
+func (s *ACPService) resolveLaunchCommand(rawCmd string, rawArgs []string) (string, []string) {
+	cmdName := strings.TrimSpace(rawCmd)
+	args := append([]string(nil), rawArgs...)
+
+	// Split single-line MarkGo-style commands (e.g. "npx -y @agentclientprotocol/codex-acp")
+	// so we can apply local fast-path resolution and clean non-shell stdio launching.
+	splitFromSingleLine := false
+	origSingleLine := cmdName
+	if len(args) == 0 && strings.ContainsAny(cmdName, " \t") {
+		if splitExe, splitArgs, ok := splitSimpleCommandLine(cmdName); ok {
+			cmdName = splitExe
+			args = splitArgs
+			splitFromSingleLine = true
+		}
+	}
+
+	// Auto-resolve legacy bare preset names (codex-acp / claude-code-acp) when not directly on PATH.
+	if cmdName == "codex-acp" || cmdName == "claude-code-acp" || cmdName == "" {
+		if cmdName == "" || func() bool { _, err := exec.LookPath(cmdName); return err != nil }() {
+			env := s.DetectEnvironment()
+			wantID := "codex"
+			if cmdName == "claude-code-acp" {
+				wantID = "claude"
+			}
+			for _, ag := range env.Agents {
+				if ag.Available && (cmdName == "" || ag.ID == wantID) {
+					cmdName = ag.Command
+					args = append([]string(nil), ag.Args...)
+					break
+				}
+			}
+		}
+	}
+
+	// Fast-path `npx -y <pkg>` to a globally installed binary or intact `_npx` cache JS entry
+	// so cold starts stay sub-second and don't silently hang downloading multi-100MB updates.
+	if isNpxCommand(cmdName) {
+		if pkgName, extraArgs, ok := parseUnpinnedNpxPackage(args); ok {
+			if binName, hasBin := knownNpxPackageBins[pkgName]; hasBin {
+				if p, err := exec.LookPath(binName); err == nil {
+					return p, extraArgs
+				}
+			}
+			if nodePath, err := exec.LookPath("node"); err == nil {
+				if cachedEntry := findValidCachedNpxPackageBin(pkgName); cachedEntry != "" {
+					return nodePath, append([]string{cachedEntry}, extraArgs...)
+				}
+			}
+		}
+	}
+
+	// On non-Windows desktop launchers (e.g. macOS Finder), if a single-line command's executable
+	// isn't on the stripped GUI PATH, keep the original string so proc_other.go runs via login shell.
+	if splitFromSingleLine && runtime.GOOS != "windows" {
+		if _, err := exec.LookPath(cmdName); err != nil {
+			return origSingleLine, nil
+		}
+	}
+
+	return cmdName, args
 }
 
 func detectStockMCPCommand() (string, []string, bool) {
@@ -304,27 +630,9 @@ func (s *ACPService) GetStatus() model.ACPStatus {
 
 // Connect starts the configured ACP agent subprocess, performs Initialize, and creates a session.
 func (s *ACPService) Connect(cfg model.ACPConfig) (model.ACPStatus, error) {
-	_ = s.Disconnect()
+	myGen := s.disconnectAndBumpGen()
 
-	cmdName := strings.TrimSpace(cfg.Command)
-	args := cfg.Args
-	// Auto-resolve legacy bare preset names (codex-acp / claude-code-acp) when not directly on PATH.
-	if cmdName == "codex-acp" || cmdName == "claude-code-acp" || cmdName == "" {
-		if cmdName == "" || func() bool { _, err := exec.LookPath(cmdName); return err != nil }() {
-			env := s.DetectEnvironment()
-			wantID := "codex"
-			if cmdName == "claude-code-acp" {
-				wantID = "claude"
-			}
-			for _, ag := range env.Agents {
-				if ag.Available && (cmdName == "" || ag.ID == wantID) {
-					cmdName = ag.Command
-					args = ag.Args
-					break
-				}
-			}
-		}
-	}
+	cmdName, args := s.resolveLaunchCommand(cfg.Command, cfg.Args)
 	if cmdName == "" {
 		return s.GetStatus(), errors.New("未配置 ACP Agent 命令")
 	}
@@ -343,6 +651,10 @@ func (s *ACPService) Connect(cfg model.ACPConfig) (model.ACPStatus, error) {
 	}
 
 	s.mu.Lock()
+	if s.connectGen != myGen {
+		s.mu.Unlock()
+		return s.GetStatus(), context.Canceled
+	}
 	s.recentStderr = nil
 	s.mu.Unlock()
 
@@ -382,12 +694,26 @@ func (s *ACPService) Connect(cfg model.ACPConfig) (model.ACPStatus, error) {
 		return s.setErrorStatus(fmt.Errorf("启动 ACP Agent 失败 (%s): %w", cmdName, err))
 	}
 
+	// Register the running subprocess immediately so Disconnect / Shutdown / a newer Connect
+	// can cancel and terminate it even while Initialize or NewSession is still in flight.
+	s.mu.Lock()
+	if s.connectGen != myGen {
+		s.mu.Unlock()
+		procCancel()
+		killProcessTree(cmd)
+		go func() { _ = cmd.Wait() }()
+		return s.GetStatus(), context.Canceled
+	}
+	s.cmd = cmd
+	s.procCancel = procCancel
+	s.mu.Unlock()
+
 	go s.streamStderr(stderr)
 
 	bridge := &clientBridge{svc: s}
 	conn := acp.NewClientSideConnection(bridge, stdin, stdout)
 
-	initCtx, initCancel := context.WithTimeout(procCtx, 60*time.Second)
+	initCtx, initCancel := context.WithTimeout(procCtx, 120*time.Second)
 	defer initCancel()
 
 	initResp, err := conn.Initialize(initCtx, acp.InitializeRequest{
@@ -405,9 +731,7 @@ func (s *ACPService) Connect(cfg model.ACPConfig) (model.ACPStatus, error) {
 		},
 	})
 	if err != nil {
-		procCancel()
-		_ = cmd.Process.Kill()
-		return s.setErrorStatus(fmt.Errorf("ACP Initialize 失败: %w%s", err, s.stderrTail()))
+		return s.abortConnect(myGen, procCancel, cmd, fmt.Errorf("ACP Initialize 失败: %w%s", err, s.stderrTail()))
 	}
 
 	mcpServers, mcpAttached := resolveMCPServers(cfg)
@@ -418,9 +742,11 @@ func (s *ACPService) Connect(cfg model.ACPConfig) (model.ACPStatus, error) {
 		Cwd:        workDir,
 		McpServers: mcpServers,
 	})
-	if err != nil && mcpAttached {
-		// Graceful fallback without MCP if the target agent rejects MCP startup.
-		sessResp, err = conn.NewSession(sessCtx, acp.NewSessionRequest{
+	if err != nil && mcpAttached && procCtx.Err() == nil {
+		// Graceful fallback without MCP using a fresh timeout context in case MCP startup timed out.
+		fallbackCtx, fallbackCancel := context.WithTimeout(procCtx, 30*time.Second)
+		defer fallbackCancel()
+		sessResp, err = conn.NewSession(fallbackCtx, acp.NewSessionRequest{
 			Cwd:        workDir,
 			McpServers: []acp.McpServer{},
 		})
@@ -429,9 +755,7 @@ func (s *ACPService) Connect(cfg model.ACPConfig) (model.ACPStatus, error) {
 		}
 	}
 	if err != nil {
-		procCancel()
-		_ = cmd.Process.Kill()
-		return s.setErrorStatus(fmt.Errorf("ACP NewSession 失败: %w%s", err, s.stderrTail()))
+		return s.abortConnect(myGen, procCancel, cmd, fmt.Errorf("ACP NewSession 失败: %w%s", err, s.stderrTail()))
 	}
 
 	agentName := filepath.Base(cmdName)
@@ -450,6 +774,13 @@ func (s *ACPService) Connect(cfg model.ACPConfig) (model.ACPStatus, error) {
 	cfg.WorkDir = workDir
 
 	s.mu.Lock()
+	if s.connectGen != myGen {
+		s.mu.Unlock()
+		procCancel()
+		killProcessTree(cmd)
+		go func() { _ = cmd.Wait() }()
+		return s.GetStatus(), context.Canceled
+	}
 	s.cmd = cmd
 	s.conn = conn
 	s.procCancel = procCancel
@@ -476,6 +807,32 @@ func (s *ACPService) Connect(cfg model.ACPConfig) (model.ACPStatus, error) {
 	go s.watchConnection(conn, cmd)
 
 	return statusCopy, nil
+}
+
+func (s *ACPService) abortConnect(gen uint64, procCancel context.CancelFunc, cmd *exec.Cmd, err error) (model.ACPStatus, error) {
+	if procCancel != nil {
+		procCancel()
+	}
+	if cmd != nil && cmd.Process != nil {
+		killProcessTree(cmd)
+		go func() { _ = cmd.Wait() }()
+	}
+
+	s.mu.Lock()
+	stillCurrent := s.connectGen == gen
+	if stillCurrent {
+		if s.cmd == cmd {
+			s.cmd = nil
+		}
+		s.conn = nil
+		s.procCancel = nil
+	}
+	s.mu.Unlock()
+
+	if !stillCurrent {
+		return s.GetStatus(), context.Canceled
+	}
+	return s.setErrorStatus(err)
 }
 
 func resolveMCPServers(cfg model.ACPConfig) ([]acp.McpServer, bool) {
@@ -535,7 +892,9 @@ func (s *ACPService) NewSession() (model.ACPStatus, error) {
 		McpServers: mcpServers,
 	})
 	if err != nil && mcpAttached {
-		sessResp, err = conn.NewSession(ctx, acp.NewSessionRequest{
+		fallbackCtx, fallbackCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer fallbackCancel()
+		sessResp, err = conn.NewSession(fallbackCtx, acp.NewSessionRequest{
 			Cwd:        workDir,
 			McpServers: []acp.McpServer{},
 		})
@@ -564,7 +923,14 @@ func (s *ACPService) NewSession() (model.ACPStatus, error) {
 
 // Disconnect terminates the ACP agent subprocess and clears active state.
 func (s *ACPService) Disconnect() error {
+	_ = s.disconnectAndBumpGen()
+	return nil
+}
+
+func (s *ACPService) disconnectAndBumpGen() uint64 {
 	s.mu.Lock()
+	s.connectGen++
+	gen := s.connectGen
 	procCancel := s.procCancel
 	promptCancel := s.promptCancel
 	cmd := s.cmd
@@ -596,14 +962,14 @@ func (s *ACPService) Disconnect() error {
 		procCancel()
 	}
 	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
+		killProcessTree(cmd)
 	}
 
 	s.emit(model.ACPEvent{
 		Type:   "status",
 		Status: &statusCopy,
 	})
-	return nil
+	return gen
 }
 
 // SendPrompt dispatches a prompt asynchronously; streamed chunks arrive via "acp:event".
@@ -803,10 +1169,21 @@ func (s *ACPService) streamStderr(r io.Reader) {
 	}
 }
 
+// SetEventSink registers an optional callback to observe all emitted ACP events (used by ProviderService).
+func (s *ACPService) SetEventSink(fn func(model.ACPEvent)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.eventSink = fn
+}
+
 func (s *ACPService) emit(evt model.ACPEvent) {
 	s.mu.Lock()
 	app := s.app
+	sink := s.eventSink
 	s.mu.Unlock()
+	if sink != nil {
+		sink(evt)
+	}
 	if app != nil {
 		app.Event.Emit(EventNameACP, evt)
 	}

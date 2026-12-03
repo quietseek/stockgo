@@ -7,14 +7,16 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"stockgo/internal/acpclient"
+	"stockgo/internal/appupdate"
 	"stockgo/internal/model"
+	"stockgo/internal/provider"
 	"stockgo/internal/proxy"
 	"stockgo/internal/store"
 	"stockgo/internal/window"
 )
 
 // Version 应用版本，发布时与 build/config.yml、frontend/package.json、build/linux/nfpm/nfpm.yaml 保持一致
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 const appName = "StockGo"
 
@@ -26,8 +28,9 @@ var appIcon []byte
 
 func init() {
 	application.RegisterEvent[model.ACPEvent](acpclient.EventNameACP)
+	application.RegisterEvent[model.ProviderEvent](provider.EventNameProvider)
 	application.RegisterEvent[model.AppState](store.EventNameStateUpdated)
-	application.RegisterEvent[model.InspectorOpenPayload](window.EventNameInspectorOpen)
+	application.RegisterEvent[appupdate.UpdateProgress](appupdate.EventNameUpdateProgress)
 }
 
 func main() {
@@ -37,18 +40,21 @@ func main() {
 	}
 
 	acpSvc := acpclient.NewACPService()
+	providerSvc := provider.NewProviderService(acpSvc)
 	windowSvc := window.NewWindowService()
 	proxySvc := proxy.NewProxyService()
+	updateSvc := appupdate.NewService(appName, Version)
 
 	app := application.New(application.Options{
 		Name:        appName,
-		Description: "iTab 风格自选股收益看板与 ACP AI 洞察桌面应用",
+		Description: "跨市场自选股收益看板与 AI 洞察桌面应用",
 		Icon:        appIcon,
 		Services: []application.Service{
 			application.NewService(portfolioSvc),
-			application.NewService(acpSvc),
+			application.NewService(providerSvc),
 			application.NewService(windowSvc),
 			application.NewService(proxySvc),
+			application.NewService(updateSvc),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -60,18 +66,20 @@ func main() {
 			ProgramName: "stockgo",
 		},
 		OnShutdown: func() {
-			acpSvc.Shutdown()
+			providerSvc.Shutdown()
 		},
+		PostShutdown: updateSvc.RelaunchIfRequested,
 	})
 
 	portfolioSvc.BindApp(app)
-	acpSvc.BindApp(app)
+	providerSvc.BindApp(app)
 	windowSvc.BindApp(app)
+	updateSvc.BindApp(app)
 
 	mainWindow := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:      "main",
 		Title:     "StockGo",
-		Width:     416,
+		Width:     420,
 		Height:    748,
 		MinWidth:  360,
 		MinHeight: 540,
@@ -81,7 +89,7 @@ func main() {
 			Backdrop:                application.MacBackdropTranslucent,
 			TitleBar:                application.MacTitleBarHiddenInset,
 		},
-		BackgroundColour: application.NewRGB(19, 20, 22),
+		BackgroundColour: application.NewRGB(27, 28, 31),
 		URL:              "/",
 	})
 

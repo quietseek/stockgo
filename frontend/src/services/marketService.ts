@@ -1,11 +1,28 @@
-import { StockSDK } from 'stock-sdk';
+﻿import {
+  StockSDK,
+  calcBOLL,
+  calcKDJ,
+  calcMA,
+  calcMACD,
+  calcRSI,
+} from 'stock-sdk';
 import type {
+  AdjustMode,
   AssetType,
+  ChartMode,
+  ChipSnapshot,
   Currency,
+  DailyFundFlowPoint,
+  DividendRecord,
+  FundProfileSummary,
   IndexConfig,
   KlinePoint,
+  LargeOrderInfo,
   LiveQuote,
   Market,
+  MarketStatusKind,
+  StockAnomalyItem,
+  StockDailyHeatPoint,
   StockSignalBadge,
   TimelinePoint,
   WatchlistItem,
@@ -27,16 +44,27 @@ export interface SearchSuggestion {
   rawType: string;
 }
 
-export interface StockDetailData {
-  timeline: TimelinePoint[];
-  kline: KlinePoint[];
+export interface StockDetailExtras {
   signals: StockSignalBadge[];
-  fundFlowSummary?: {
+  fundFlowSummary: {
     mainNet: number;
     mainNetRatio: number;
     retailNet: number;
     date: string;
   } | null;
+  fundFlowDaily: DailyFundFlowPoint[];
+  largeOrder: LargeOrderInfo | null;
+  chip: ChipSnapshot | null;
+  anomalies: StockAnomalyItem[];
+  dividends: DividendRecord[];
+  fundProfile: FundProfileSummary | null;
+  dailyHeatmap: StockDailyHeatPoint[];
+  marketStatus: MarketStatusKind;
+}
+
+export interface StockDetailData extends StockDetailExtras {
+  timeline: TimelinePoint[];
+  kline: KlinePoint[];
 }
 
 function stripPrefix(sym: string): string {
@@ -119,11 +147,23 @@ export async function fetchWatchlistQuotes(items: WatchlistItem[]): Promise<Reco
             volume: q.volume,
             amount: q.amount,
             turnoverRate: q.turnoverRate ?? null,
-            pe: q.peDynamic ?? q.peStatic ?? null,
+            pe: q.peDynamic ?? q.peStatic ?? q.pe ?? null,
+            peStatic: q.peStatic ?? null,
+            peDynamic: q.peDynamic ?? null,
             pb: q.pb ?? null,
             marketCap: q.totalMarketCap ?? null,
+            circulatingMarketCap: q.circulatingMarketCap ?? null,
             high52w: q.high52w ?? null,
             low52w: q.low52w ?? null,
+            limitUp: q.limitUp ?? null,
+            limitDown: q.limitDown ?? null,
+            volumeRatio: q.volumeRatio ?? null,
+            amplitude: q.amplitude ?? null,
+            avgPrice: q.avgPrice ?? null,
+            outerVolume: Number.isFinite(q.outerVolume) ? q.outerVolume : null,
+            innerVolume: Number.isFinite(q.innerVolume) ? q.innerVolume : null,
+            bid: Array.isArray(q.bid) ? q.bid.filter((l) => l.price > 0) : undefined,
+            ask: Array.isArray(q.ask) ? q.ask.filter((l) => l.price > 0) : undefined,
             time: q.time || '',
             source: String(q.source ?? ''),
           };
@@ -163,6 +203,7 @@ export async function fetchWatchlistQuotes(items: WatchlistItem[]): Promise<Reco
             pe: null,
             pb: null,
             marketCap: q.totalMarketCap ?? null,
+            circulatingMarketCap: q.circulatingMarketCap ?? null,
             high52w: null,
             low52w: null,
             time: q.time || '',
@@ -203,6 +244,7 @@ export async function fetchWatchlistQuotes(items: WatchlistItem[]): Promise<Reco
             pe: q.pe ?? null,
             pb: q.pb ?? null,
             marketCap: q.totalMarketCap ?? null,
+            amplitude: q.amplitude ?? null,
             high52w: q.high52w ?? null,
             low52w: q.low52w ?? null,
             time: q.time || '',
@@ -431,19 +473,77 @@ export async function fetchIntradayTimeline(symbol: string, market: Market): Pro
   return [];
 }
 
+const SIGNAL_META: Record<
+  string,
+  { label: string; direction: 'bullish' | 'bearish' | 'neutral' }
+> = {
+  ma_golden_cross: { label: 'MA 閲戝弶', direction: 'bullish' },
+  ma_death_cross: { label: 'MA 姝诲弶', direction: 'bearish' },
+  macd_golden_cross: { label: 'MACD 閲戝弶', direction: 'bullish' },
+  macd_death_cross: { label: 'MACD 姝诲弶', direction: 'bearish' },
+  kdj_golden_cross: { label: 'KDJ 閲戝弶', direction: 'bullish' },
+  kdj_death_cross: { label: 'KDJ 姝诲弶', direction: 'bearish' },
+  kdj_overbought: { label: 'KDJ 瓒呬拱', direction: 'bearish' },
+  kdj_oversold: { label: 'KDJ 瓒呭崠', direction: 'bullish' },
+  rsi_overbought: { label: 'RSI 瓒呬拱', direction: 'bearish' },
+  rsi_oversold: { label: 'RSI 瓒呭崠', direction: 'bullish' },
+  boll_break_upper: { label: '绐佺牬甯冩灄涓婅建', direction: 'bullish' },
+  boll_break_lower: { label: '璺岀牬甯冩灄涓嬭建', direction: 'bearish' },
+  sar_reversal_up: { label: 'SAR 缈诲', direction: 'bullish' },
+  sar_reversal_down: { label: 'SAR 缈荤┖', direction: 'bearish' },
+};
+
+function enrichIndicatorsLocally(rawBars: KlinePoint[]): KlinePoint[] {
+  if (rawBars.length === 0) return [];
+  const closes = rawBars.map((b) => b.close);
+  const ohlcv = rawBars.map((b) => ({
+    open: b.open,
+    high: b.high,
+    low: b.low,
+    close: b.close,
+    volume: b.volume,
+  }));
+  const ma = calcMA(closes, { periods: [5, 10, 20, 60] });
+  const boll = calcBOLL(closes, { period: 20, stdDev: 2 });
+  const macd = calcMACD(closes);
+  const kdj = calcKDJ(ohlcv);
+  const rsi = calcRSI(closes, { periods: [6, 12, 24] });
+
+  return rawBars.map((b, i) => ({
+    ...b,
+    ma5: ma[i]?.ma5 ?? null,
+    ma10: ma[i]?.ma10 ?? null,
+    ma20: ma[i]?.ma20 ?? null,
+    ma60: ma[i]?.ma60 ?? null,
+    bollUpper: boll[i]?.upper ?? null,
+    bollMid: boll[i]?.mid ?? null,
+    bollLower: boll[i]?.lower ?? null,
+    macdDif: macd[i]?.dif ?? null,
+    macdDea: macd[i]?.dea ?? null,
+    macdBar: macd[i]?.macd ?? null,
+    kdjK: kdj[i]?.k ?? null,
+    kdjD: kdj[i]?.d ?? null,
+    kdjJ: kdj[i]?.j ?? null,
+    rsi6: rsi[i]?.rsi6 ?? null,
+    rsi12: rsi[i]?.rsi12 ?? null,
+    rsi24: rsi[i]?.rsi24 ?? null,
+  }));
+}
+
 /**
- * Fetches K-line candles with MA5/MA10/MA20, MACD, RSI indicators via stock-sdk.
+ * Fetches K-line candles (minute / daily / weekly / monthly) with MA, BOLL, MACD, KDJ, RSI indicators via stock-sdk.
  */
 export async function fetchKlineData(
   symbol: string,
   market: Market,
-  period: 'daily' | 'weekly' | 'monthly' = 'daily'
+  mode: Exclude<ChartMode, 'timeline'> = 'daily',
+  adjust: AdjustMode = 'qfq'
 ): Promise<KlinePoint[]> {
   try {
     if (market === 'FUND') {
       const nav = await stockSDK.fund.navHistory(toSDKFundCode(symbol));
-      const slice = (nav.items || []).filter((p) => p.nav !== null && p.nav > 0).slice(-90);
-      return slice.map((p, idx) => {
+      const slice = (nav.items || []).filter((p) => p.nav !== null && p.nav > 0).slice(-140);
+      const raw: KlinePoint[] = slice.map((p, idx) => {
         const cur = p.nav as number;
         const prev = idx > 0 ? (slice[idx - 1].nav as number) : cur;
         return {
@@ -456,28 +556,62 @@ export async function fetchKlineData(
           changePercent: p.dailyReturn ?? (prev > 0 ? ((cur - prev) / prev) * 100 : 0),
         };
       });
+      return enrichIndicatorsLocally(raw);
+    }
+
+    // Minute K-line (5m / 15m / 60m)
+    if (mode === '5m' || mode === '15m' || mode === '60m') {
+      const minPeriod = mode === '5m' ? '5' : mode === '15m' ? '15' : '60';
+      const rawList =
+        market === 'HK'
+          ? await stockSDK.kline.hkMinute(toSDKHKCode(symbol), { period: minPeriod, adjust })
+          : market === 'US'
+            ? await stockSDK.kline.usMinute(toSDKUSCode(symbol), { period: minPeriod, adjust })
+            : await stockSDK.kline.cnMinute(toSDKCNCode(symbol), { period: minPeriod, adjust });
+
+      const valid: KlinePoint[] = rawList
+        .filter((b) => b.close !== null && b.open !== null && b.high !== null && b.low !== null)
+        .map((b) => {
+          const rec = b as unknown as Record<string, any>;
+          return {
+            date: String(b.time || ''),
+            open: b.open as number,
+            close: b.close as number,
+            high: b.high as number,
+            low: b.low as number,
+            volume: b.volume ?? 0,
+            amount: rec.amount ?? null,
+            turnoverRate: rec.turnoverRate ?? null,
+            changePercent: rec.changePercent ?? null,
+          };
+        });
+
+      const enriched = enrichIndicatorsLocally(valid);
+      return enriched.slice(-160);
     }
 
     const sdkMarket = market === 'HK' ? 'HK' : market === 'US' ? 'US' : 'A';
     const sdkSymbol =
       market === 'HK' ? toSDKHKCode(symbol) : market === 'US' ? toSDKUSCode(symbol) : toSDKCNCode(symbol);
 
-    const startDate = computeStartDate(period);
+    const startDate = computeStartDate(mode);
     const bars = await stockSDK.kline.withIndicators(sdkSymbol, {
       market: sdkMarket,
-      period,
-      adjust: 'qfq',
+      period: mode,
+      adjust,
       startDate,
       indicators: {
-        ma: { periods: [5, 10, 20] },
+        ma: { periods: [5, 10, 20, 60] },
+        boll: true,
         macd: true,
-        rsi: { periods: [6, 12] },
+        kdj: true,
+        rsi: { periods: [6, 12, 24] },
       },
     });
 
     return bars
       .filter((b) => b.close !== null && b.open !== null && b.high !== null && b.low !== null)
-      .slice(-90)
+      .slice(-160)
       .map((b) => {
         const ind = b as unknown as Record<string, any>;
         return {
@@ -487,15 +621,25 @@ export async function fetchKlineData(
           high: b.high as number,
           low: b.low as number,
           volume: b.volume ?? 0,
+          amount: b.amount ?? null,
+          turnoverRate: b.turnoverRate ?? null,
           changePercent: b.changePercent ?? null,
           ma5: ind.ma?.ma5 ?? null,
           ma10: ind.ma?.ma10 ?? null,
           ma20: ind.ma?.ma20 ?? null,
+          ma60: ind.ma?.ma60 ?? null,
+          bollUpper: ind.boll?.upper ?? null,
+          bollMid: ind.boll?.mid ?? null,
+          bollLower: ind.boll?.lower ?? null,
           macdDif: ind.macd?.dif ?? null,
           macdDea: ind.macd?.dea ?? null,
           macdBar: ind.macd?.macd ?? null,
+          kdjK: ind.kdj?.k ?? null,
+          kdjD: ind.kdj?.d ?? null,
+          kdjJ: ind.kdj?.j ?? null,
           rsi6: ind.rsi?.rsi6 ?? null,
           rsi12: ind.rsi?.rsi12 ?? null,
+          rsi24: ind.rsi?.rsi24 ?? null,
         };
       });
   } catch {
@@ -504,43 +648,154 @@ export async function fetchKlineData(
 }
 
 /**
- * Fetches complete detail bundle (timeline + daily K-line w/ indicators + signals + CN fund flow).
+ * Fetches rich stock profile extras (signals, fund flow history, large orders, chip distribution,
+ * intraday anomalies, dividend history, fund profile) once per selected stock.
  */
-export async function fetchStockDetailBundle(
+export async function fetchStockExtras(
   symbol: string,
-  market: Market,
-  klinePeriod: 'daily' | 'weekly' | 'monthly' = 'daily'
-): Promise<StockDetailData> {
-  const [timelineRes, klineRes, signalsRes, flowRes] = await Promise.allSettled([
-    fetchIntradayTimeline(symbol, market),
-    fetchKlineData(symbol, market, klinePeriod),
-    market !== 'FUND'
-      ? stockSDK.kline.signals(
-          market === 'HK' ? toSDKHKCode(symbol) : market === 'US' ? toSDKUSCode(symbol) : toSDKCNCode(symbol),
-          {
-            market: market === 'HK' ? 'HK' : market === 'US' ? 'US' : 'A',
-            period: 'daily',
-            startDate: computeStartDate('daily'),
-          }
-        )
-      : Promise.resolve([]),
-    market === 'CN' ? stockSDK.quotes.fundFlow([toSDKCNCode(symbol)]) : Promise.resolve([]),
-  ]);
+  market: Market
+): Promise<StockDetailExtras> {
+  const sdkMarket = market === 'HK' ? 'HK' : market === 'US' ? 'US' : 'A';
+  const sdkSymbol =
+    market === 'HK'
+      ? toSDKHKCode(symbol)
+      : market === 'US'
+        ? toSDKUSCode(symbol)
+        : market === 'FUND'
+          ? toSDKFundCode(symbol)
+          : toSDKCNCode(symbol);
 
-  const timeline = timelineRes.status === 'fulfilled' ? timelineRes.value : [];
-  const kline = klineRes.status === 'fulfilled' ? klineRes.value : [];
+  const marketStatus: MarketStatusKind =
+    market === 'FUND' ? 'closed' : stockSDK.calendar.marketStatus(sdkMarket);
+
+  if (market === 'FUND') {
+    const [profileRes, navRes] = await Promise.allSettled([
+      stockSDK.fund.profile(sdkSymbol),
+      stockSDK.fund.navHistory(sdkSymbol),
+    ]);
+    let fundProfile: FundProfileSummary | null = null;
+    if (profileRes.status === 'fulfilled' && profileRes.value) {
+      const p = profileRes.value;
+      const latestAlloc = p.assetAllocation?.[0] ?? null;
+      fundProfile = {
+        rate: p.rate,
+        minSubscription: p.minSubscription,
+        managers: (p.managers || []).slice(0, 3).map((m) => ({
+          name: m.name,
+          workTime: m.workTime,
+          star: m.star,
+        })),
+        allocation: latestAlloc
+          ? {
+              date: latestAlloc.date,
+              stockRatio: latestAlloc.stockRatio,
+              bondRatio: latestAlloc.bondRatio,
+              cashRatio: latestAlloc.cashRatio,
+              otherRatio: latestAlloc.otherRatio,
+              netAsset: latestAlloc.netAsset,
+            }
+          : null,
+        stageReturns: {
+          oneMonth: p.stageReturns?.oneMonth ?? null,
+          threeMonth: p.stageReturns?.threeMonth ?? null,
+          sixMonth: p.stageReturns?.sixMonth ?? null,
+          oneYear: p.stageReturns?.oneYear ?? null,
+        },
+        topHoldings: (p.holdings || []).slice(0, 10),
+      };
+    }
+    const dailyHeatmap: StockDailyHeatPoint[] = [];
+    if (navRes.status === 'fulfilled' && navRes.value?.items) {
+      const valid = navRes.value.items.filter((x) => x.nav != null && x.nav > 0).slice(-200);
+      for (let i = 0; i < valid.length; i++) {
+        const cur = valid[i];
+        const prev = i > 0 ? (valid[i - 1].nav as number) : (cur.nav as number);
+        const pct =
+          cur.dailyReturn != null
+            ? cur.dailyReturn
+            : prev > 0
+              ? (((cur.nav as number) - prev) / prev) * 100
+              : 0;
+        dailyHeatmap.push({
+          date: cur.date.slice(0, 10),
+          close: cur.nav as number,
+          changePercent: pct,
+          amount: 0,
+          turnoverRate: null,
+        });
+      }
+    }
+    return {
+      signals: [],
+      fundFlowSummary: null,
+      fundFlowDaily: [],
+      largeOrder: null,
+      chip: null,
+      anomalies: [],
+      dividends: [],
+      fundProfile,
+      dailyHeatmap,
+      marketStatus,
+    };
+  }
+
+  const cnCode = market === 'CN' ? toSDKCNCode(symbol) : '';
+  const heatStart = (() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 285);
+    return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  })();
+
+  const [
+    signalsRes,
+    flowRes,
+    flowDailyRes,
+    largeOrderRes,
+    chipRes,
+    anomaliesRes,
+    dividendsRes,
+    heatKlineRes,
+  ] = await Promise.allSettled([
+    stockSDK.kline.signals(sdkSymbol, {
+      market: sdkMarket,
+      period: 'daily',
+      startDate: computeStartDate('daily'),
+    }),
+    market === 'CN' ? stockSDK.quotes.fundFlow([cnCode]) : Promise.resolve([]),
+    market === 'CN' ? stockSDK.fundFlow.individual(cnCode) : Promise.resolve([]),
+    market === 'CN' ? stockSDK.quotes.largeOrder([cnCode]) : Promise.resolve([]),
+    market === 'CN'
+      ? stockSDK.chips.cn(cnCode, { days: 1, includeHistogram: 'last' })
+      : market === 'HK'
+        ? stockSDK.chips.hk(sdkSymbol, { days: 1, includeHistogram: 'last' })
+        : stockSDK.chips.us(sdkSymbol, { days: 1, includeHistogram: 'last' }),
+    market === 'CN' ? stockSDK.marketEvent.individualChanges(cnCode) : Promise.resolve([]),
+    stockSDK.reference.dividendDetail(sdkSymbol),
+    market === 'CN'
+      ? stockSDK.kline.cn(cnCode, { period: 'daily', adjust: 'qfq', startDate: heatStart })
+      : market === 'HK'
+        ? stockSDK.kline.hk(sdkSymbol, { period: 'daily', adjust: 'qfq', startDate: heatStart })
+        : stockSDK.kline.us(sdkSymbol, { period: 'daily', adjust: 'qfq', startDate: heatStart }),
+  ]);
 
   const signals: StockSignalBadge[] =
     signalsRes.status === 'fulfilled'
-      ? (signalsRes.value || []).slice(-6).map((sig: any) => ({
-          type: String(sig.type || sig.signal || ''),
-          direction: sig.direction === 'bullish' || sig.direction === 'bearish' ? sig.direction : 'neutral',
-          date: String(sig.date || ''),
-          description: String(sig.description || sig.label || sig.type || ''),
-        }))
+      ? (signalsRes.value || []).slice(-10).map((sig) => {
+          const meta = SIGNAL_META[sig.type] || {
+            label: sig.type,
+            direction: 'neutral' as const,
+          };
+          return {
+            type: sig.type,
+            direction: meta.direction,
+            date: String(sig.date || ''),
+            close: sig.close ?? null,
+            description: meta.label,
+          };
+        })
       : [];
 
-  let fundFlowSummary: StockDetailData['fundFlowSummary'] = null;
+  let fundFlowSummary: StockDetailExtras['fundFlowSummary'] = null;
   if (flowRes.status === 'fulfilled' && flowRes.value && flowRes.value.length > 0) {
     const f = flowRes.value[0];
     fundFlowSummary = {
@@ -551,14 +806,169 @@ export async function fetchStockDetailBundle(
     };
   }
 
-  return { timeline, kline, signals, fundFlowSummary };
+  const fundFlowDaily: DailyFundFlowPoint[] =
+    flowDailyRes.status === 'fulfilled'
+      ? (flowDailyRes.value || []).slice(-15).map((d) => ({
+          date: d.date,
+          close: d.close,
+          changePercent: d.changePercent,
+          mainNetInflow: d.mainNetInflow,
+          mainNetInflowPercent: d.mainNetInflowPercent,
+          superLargeNetInflow: d.superLargeNetInflow,
+          superLargeNetInflowPercent: d.superLargeNetInflowPercent,
+          largeNetInflow: d.largeNetInflow,
+          largeNetInflowPercent: d.largeNetInflowPercent,
+          mediumNetInflow: d.mediumNetInflow,
+          mediumNetInflowPercent: d.mediumNetInflowPercent,
+          smallNetInflow: d.smallNetInflow,
+          smallNetInflowPercent: d.smallNetInflowPercent,
+        }))
+      : [];
+
+  let largeOrder: LargeOrderInfo | null = null;
+  if (largeOrderRes.status === 'fulfilled' && largeOrderRes.value && largeOrderRes.value.length > 0) {
+    const lo = largeOrderRes.value[0];
+    if (
+      lo.buyLargeRatio + lo.buySmallRatio + lo.sellLargeRatio + lo.sellSmallRatio > 0
+    ) {
+      largeOrder = {
+        buyLargeRatio: lo.buyLargeRatio,
+        buySmallRatio: lo.buySmallRatio,
+        sellLargeRatio: lo.sellLargeRatio,
+        sellSmallRatio: lo.sellSmallRatio,
+      };
+    }
+  }
+
+  let chip: ChipSnapshot | null = null;
+  if (chipRes.status === 'fulfilled' && chipRes.value && chipRes.value.length > 0) {
+    const lastChip = chipRes.value[chipRes.value.length - 1];
+    if (lastChip && (lastChip.profitRatio != null || lastChip.avgCost != null)) {
+      chip = {
+        date: lastChip.date,
+        profitRatio: lastChip.profitRatio,
+        avgCost: lastChip.avgCost,
+        cost90Low: lastChip.cost90Low,
+        cost90High: lastChip.cost90High,
+        concentration90: lastChip.concentration90,
+        cost70Low: lastChip.cost70Low,
+        cost70High: lastChip.cost70High,
+        concentration70: lastChip.concentration70,
+        histogram: lastChip.histogram,
+      };
+    }
+  }
+
+  const anomalies: StockAnomalyItem[] =
+    anomaliesRes.status === 'fulfilled'
+      ? (anomaliesRes.value || []).slice(-12).reverse().map((a) => ({
+          time: a.time,
+          type: String(a.changeType),
+          label: a.changeTypeLabel || String(a.changeType),
+          price: a.price,
+          changePercent: a.changePercent,
+          info: a.info || '',
+        }))
+      : [];
+
+  const dividends: DividendRecord[] =
+    dividendsRes.status === 'fulfilled'
+      ? (dividendsRes.value || [])
+          .filter((d) => d.dividendDesc || d.dividendPerShare != null || d.dividendPretax != null)
+          .slice(0, 6)
+          .map((d) => ({
+            reportDate: d.reportDate || d.planNoticeDate || '',
+            dividendDesc:
+              d.dividendDesc ||
+              (d.dividendPerShare != null
+                ? `姣忚偂娲?${d.dividendPerShare} ${d.currency || ''}`.trim()
+                : ''),
+            dividendYield: d.dividendYield,
+            exDividendDate: d.exDividendDate || '',
+            assignProgress: d.assignProgress || '',
+          }))
+      : [];
+
+  const dailyHeatmap: StockDailyHeatPoint[] = [];
+  if (heatKlineRes.status === 'fulfilled' && heatKlineRes.value) {
+    const valid = heatKlineRes.value.filter((b) => b.close != null && b.close > 0);
+    for (let i = 0; i < valid.length; i++) {
+      const b = valid[i];
+      const prevClose = i > 0 ? (valid[i - 1].close as number) : (b.open ?? (b.close as number));
+      const pct =
+        b.changePercent != null
+          ? b.changePercent
+          : prevClose > 0
+            ? (((b.close as number) - prevClose) / prevClose) * 100
+            : 0;
+      dailyHeatmap.push({
+        date: b.date.slice(0, 10),
+        close: b.close as number,
+        changePercent: pct,
+        amount: b.amount ?? 0,
+        turnoverRate: b.turnoverRate ?? null,
+      });
+    }
+  }
+
+  return {
+    signals,
+    fundFlowSummary,
+    fundFlowDaily,
+    largeOrder,
+    chip,
+    anomalies,
+    dividends,
+    fundProfile: null,
+    dailyHeatmap,
+    marketStatus,
+  };
+}
+
+/**
+ * Fetches complete detail bundle (timeline + K-line w/ indicators + extras).
+ */
+export async function fetchStockDetailBundle(
+  symbol: string,
+  market: Market,
+  chartMode: ChartMode = 'daily',
+  adjust: AdjustMode = 'qfq'
+): Promise<StockDetailData> {
+  const klineMode: Exclude<ChartMode, 'timeline'> =
+    chartMode === 'timeline' ? 'daily' : chartMode;
+
+  const [timelineRes, klineRes, extrasRes] = await Promise.allSettled([
+    fetchIntradayTimeline(symbol, market),
+    fetchKlineData(symbol, market, klineMode, adjust),
+    fetchStockExtras(symbol, market),
+  ]);
+
+  const timeline = timelineRes.status === 'fulfilled' ? timelineRes.value : [];
+  const kline = klineRes.status === 'fulfilled' ? klineRes.value : [];
+  const extras: StockDetailExtras =
+    extrasRes.status === 'fulfilled'
+      ? extrasRes.value
+      : {
+          signals: [],
+          fundFlowSummary: null,
+          fundFlowDaily: [],
+          largeOrder: null,
+          chip: null,
+          anomalies: [],
+          dividends: [],
+          fundProfile: null,
+          dailyHeatmap: [],
+          marketStatus: 'closed',
+        };
+
+  return { timeline, kline, ...extras };
 }
 
 function computeStartDate(period: 'daily' | 'weekly' | 'monthly'): string {
   const d = new Date();
-  if (period === 'daily') d.setDate(d.getDate() - 160);
-  else if (period === 'weekly') d.setFullYear(d.getFullYear() - 2);
-  else d.setFullYear(d.getFullYear() - 6);
+  if (period === 'daily') d.setDate(d.getDate() - 260);
+  else if (period === 'weekly') d.setFullYear(d.getFullYear() - 3);
+  else d.setFullYear(d.getFullYear() - 8);
   const yyyy = d.getFullYear();
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const dd = String(d.getDate()).padStart(2, '0');

@@ -1,22 +1,26 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ImagePlus, Loader2, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
 import type {
-  ACPConfig,
   AssetType,
   BatchImportPayload,
   Currency,
   ExtractedImportItem,
   Market,
+  ProviderProfile,
   Transaction,
   WatchlistItem,
 } from '../types/domain';
-import { backend } from '../services/wailsBridge';
+import { backend, isMobilePlatform } from '../services/wailsBridge';
 import { searchSecurities } from '../services/marketService';
 import { marketLabel } from '../utils/format';
+import { Select } from './ui/Select';
+import { SegmentedControl } from './ui/SegmentedControl';
 
 interface ImageImportModalProps {
   open: boolean;
-  acpConfig: ACPConfig;
+  providers: ProviderProfile[];
+  activeProviderId: string;
+  visionProviderId: string;
   customGroups: string[];
   initialFile?: File | null;
   onClose: () => void;
@@ -107,12 +111,27 @@ async function resolveWithStockSDK(item: ExtractedImportItem): Promise<EditableI
 
 export const ImageImportModal: React.FC<ImageImportModalProps> = ({
   open,
-  acpConfig,
+  providers,
+  activeProviderId,
+  visionProviderId,
   customGroups,
   initialFile,
   onClose,
   onImport,
 }) => {
+  const mobile = isMobilePlatform();
+  const visibleProviders = useMemo(
+    () => providers.filter((p) => !mobile || p.kind !== 'acp'),
+    [providers, mobile]
+  );
+  const defaultProviderId =
+    visionProviderId ||
+    visibleProviders.find((p) => p.id === activeProviderId)?.id ||
+    visibleProviders.find((p) => p.supportsVision)?.id ||
+    visibleProviders[0]?.id ||
+    '';
+
+  const [selectedProviderId, setSelectedProviderId] = useState<string>(defaultProviderId);
   const [modeHint, setModeHint] = useState<'auto' | 'holdings' | 'transactions' | 'watchlist'>('auto');
   const [group, setGroup] = useState<string>(customGroups[0] || '默认自选');
   const [watchOnly, setWatchOnly] = useState(false);
@@ -129,7 +148,9 @@ export const ImageImportModal: React.FC<ImageImportModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (!open) {
+    if (open) {
+      setSelectedProviderId(defaultProviderId);
+    } else {
       setPreviewUrl('');
       setRows([]);
       setError('');
@@ -137,16 +158,28 @@ export const ImageImportModal: React.FC<ImageImportModalProps> = ({
       setResolving(false);
       setWatchOnly(false);
     }
-  }, [open]);
+  }, [open, defaultProviderId]);
+
+  const activeVisionProvider = useMemo(
+    () =>
+      visibleProviders.find((p) => p.id === selectedProviderId) ||
+      visibleProviders[0] ||
+      null,
+    [visibleProviders, selectedProviderId]
+  );
 
   const runExtraction = useCallback(
     async (dataUrl: string, mime: string, hint: string) => {
+      if (!activeVisionProvider) {
+        setError('请先在设置中配置支持识图的 Provider');
+        return;
+      }
       setExtracting(true);
       setError('');
       setRows([]);
       try {
         const res = await backend.extractPortfolioFromImage(
-          acpConfig,
+          activeVisionProvider,
           dataUrl,
           mime,
           hint === 'auto' ? '' : hint
@@ -165,7 +198,7 @@ export const ImageImportModal: React.FC<ImageImportModalProps> = ({
         setResolving(false);
       }
     },
-    [acpConfig]
+    [activeVisionProvider]
   );
 
   const ingestFile = useCallback(
@@ -277,12 +310,13 @@ export const ImageImportModal: React.FC<ImageImportModalProps> = ({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop mg-sheet-backdrop" onClick={onClose}>
       <div
-        className="modal-panel"
+        className="modal-panel mg-sheet-panel"
         style={{ maxWidth: 760 }}
         onClick={(e) => e.stopPropagation()}
       >
+        <div className="mg-sheet-handle" aria-hidden="true" />
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Sparkles size={15} style={{ color: 'var(--accent-text)' }} />
@@ -296,40 +330,42 @@ export const ImageImportModal: React.FC<ImageImportModalProps> = ({
         <div className="modal-body">
           {/* Controls bar */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-            <div className="segmented">
-              {(
-                [
-                  ['auto', '自动'],
-                  ['holdings', '持仓'],
-                  ['transactions', '交割单'],
-                  ['watchlist', '自选'],
-                ] as const
-              ).map(([k, label]) => (
-                <button
-                  key={k}
-                  type="button"
-                  className={modeHint === k ? 'is-active' : ''}
-                  onClick={() => setModeHint(k)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              value={modeHint}
+              options={[
+                { value: 'auto', label: '自动' },
+                { value: 'holdings', label: '持仓' },
+                { value: 'transactions', label: '交割单' },
+                { value: 'watchlist', label: '自选' },
+              ]}
+              onChange={setModeHint}
+            />
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <select
-                className="select"
-                style={{ height: 29, width: 110, fontSize: 12 }}
-                value={group}
-                onChange={(e) => setGroup(e.target.value)}
-              >
-                <option value="默认自选">默认自选</option>
-                {customGroups.map((g) => (
-                  <option key={g} value={g}>
-                    {g}
-                  </option>
-                ))}
-              </select>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              {visibleProviders.length > 0 && (
+                <div style={{ width: 158 }}>
+                  <Select
+                    value={activeVisionProvider?.id || ''}
+                    options={visibleProviders.map((p) => ({
+                      value: p.id,
+                      label: p.name,
+                      hint: p.supportsVision ? '视觉' : p.kind.toUpperCase(),
+                    }))}
+                    onChange={setSelectedProviderId}
+                  />
+                </div>
+              )}
+
+              <div style={{ width: 122 }}>
+                <Select
+                  value={group}
+                  options={[
+                    { value: '默认自选', label: '默认自选' },
+                    ...customGroups.map((g) => ({ value: g, label: g })),
+                  ]}
+                  onChange={setGroup}
+                />
+              </div>
 
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer', color: 'var(--text-secondary)' }}>
                 <input

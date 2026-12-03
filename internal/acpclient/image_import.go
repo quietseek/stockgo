@@ -68,19 +68,21 @@ func (s *ACPService) ExtractPortfolioFromImage(
 	// Reuse active warm ACP connection if connected; otherwise auto-connect.
 	s.mu.Lock()
 	conn := s.conn
+	connected := s.status.Connected
 	workDir := strings.TrimSpace(s.cfg.WorkDir)
 	s.mu.Unlock()
 
-	if conn == nil {
+	if !connected || conn == nil {
 		if _, err := s.Connect(cfg); err != nil {
 			return model.ImageImportResult{}, fmt.Errorf("连接 ACP Agent 失败: %w", err)
 		}
 		s.mu.Lock()
 		conn = s.conn
+		connected = s.status.Connected
 		workDir = strings.TrimSpace(s.cfg.WorkDir)
 		s.mu.Unlock()
 	}
-	if conn == nil {
+	if !connected || conn == nil {
 		return model.ImageImportResult{}, errors.New("ACP 未连接")
 	}
 	if workDir == "" {
@@ -146,6 +148,30 @@ func (s *ACPService) ExtractPortfolioFromImage(
 	}
 	parsed.RawText = rawText
 	return parsed, nil
+}
+
+// ImageExtractPrompt builds the structured extraction prompt for broker/watchlist screenshots.
+func ImageExtractPrompt(modeHint string) string {
+	promptText := imageExtractSystemPrompt
+	switch strings.ToLower(strings.TrimSpace(modeHint)) {
+	case "holdings":
+		promptText += "\n\n用户提示：这是一张【持仓列表截图】，请重点提取股票名称/代码、持仓股数与成本价。"
+	case "transactions":
+		promptText += "\n\n用户提示：这是一张【交易记录/交割单截图】，请重点提取买卖方向、成交数量、成交均价、手续费与时间。"
+	case "watchlist":
+		promptText += "\n\n用户提示：这是一张【自选股列表截图】，请提取所有股票/基金名称与代码（txType 设为 watch）。"
+	}
+	return promptText
+}
+
+// NormalizeImageBase64 strips data-URI headers and whitespace from base64 image input.
+func NormalizeImageBase64(raw, mimeType string) (string, string) {
+	return normalizeImageBase64(raw, mimeType)
+}
+
+// ParseImageImportJSON parses and normalizes the JSON returned by a vision model.
+func ParseImageImportJSON(raw string) (model.ImageImportResult, error) {
+	return parseImageImportJSON(raw)
 }
 
 func normalizeImageBase64(raw, mimeType string) (string, string) {

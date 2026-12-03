@@ -18,7 +18,7 @@ import (
 	"stockgo/internal/model"
 )
 
-const currentStateVersion = 2
+const currentStateVersion = 3
 
 // EventNameStateUpdated is broadcast to all windows whenever persisted state changes.
 const EventNameStateUpdated = "state:updated"
@@ -28,6 +28,7 @@ type PortfolioService struct {
 	mu       sync.RWMutex
 	app      *application.App
 	filePath string
+	box      SecretBox
 	state    model.AppState
 }
 
@@ -40,6 +41,7 @@ func (s *PortfolioService) BindApp(app *application.App) {
 
 // NewPortfolioService creates or loads the local StockGo state store.
 func NewPortfolioService(customPath string) (*PortfolioService, error) {
+	var box SecretBox
 	path := customPath
 	if path == "" {
 		cfgDir, err := os.UserConfigDir()
@@ -47,10 +49,21 @@ func NewPortfolioService(customPath string) (*PortfolioService, error) {
 			cfgDir = "."
 		}
 		path = filepath.Join(cfgDir, "StockGo", "state.json")
+		box = NewKeyringBox("StockGo")
+	} else {
+		box = PlainBox()
 	}
+	return NewPortfolioServiceWithBox(path, box)
+}
 
+// NewPortfolioServiceWithBox creates a PortfolioService with an explicit SecretBox.
+func NewPortfolioServiceWithBox(path string, box SecretBox) (*PortfolioService, error) {
+	if box == nil {
+		box = PlainBox()
+	}
 	svc := &PortfolioService{
 		filePath: path,
+		box:      box,
 		state:    defaultState(),
 	}
 
@@ -62,6 +75,7 @@ func NewPortfolioService(customPath string) (*PortfolioService, error) {
 
 func defaultState() model.AppState {
 	now := time.Now().Format(time.RFC3339)
+	acpCfg := acpclient.DefaultACPConfig()
 
 	return model.AppState{
 		Version: currentStateVersion,
@@ -154,9 +168,56 @@ func defaultState() model.AppState {
 				UpdatedAt: now,
 				Source:    "default",
 			},
-			ACP: acpclient.DefaultACPConfig(),
+			ACP: acpCfg,
+			Providers: []model.ProviderProfile{
+				defaultACPProviderProfile(acpCfg),
+			},
+			ActiveProviderID: "acp-default",
+			VisionProviderID: "",
 		},
 		Insights: []model.InsightRecord{},
+	}
+}
+
+func defaultACPProviderProfile(cfg model.ACPConfig) model.ProviderProfile {
+	name := "本地 ACP"
+	switch strings.ToLower(strings.TrimSpace(cfg.AgentPreset)) {
+	case "codex":
+		name = "Codex ACP"
+	case "claude":
+		name = "Claude ACP"
+	case "opencode":
+		name = "OpenCode ACP"
+	case "gemini":
+		name = "Gemini CLI"
+	}
+	args := cfg.Args
+	if args == nil {
+		args = []string{}
+	}
+	mcpArgs := cfg.StockMCPArgs
+	if mcpArgs == nil {
+		mcpArgs = []string{}
+	}
+	env := cfg.Env
+	if env == nil {
+		env = map[string]string{}
+	}
+	return model.ProviderProfile{
+		ID:                   "acp-default",
+		Name:                 name,
+		Kind:                 model.ProviderACP,
+		SupportsVision:       true,
+		EnableMarketTools:    cfg.AttachStockMCP,
+		AgentPreset:          cfg.AgentPreset,
+		Command:              cfg.Command,
+		Args:                 args,
+		WorkDir:              cfg.WorkDir,
+		Env:                  env,
+		AttachStockMCP:       cfg.AttachStockMCP,
+		StockMCPCommand:      cfg.StockMCPCommand,
+		StockMCPArgs:         mcpArgs,
+		AutoApproveReadTools: cfg.AutoApproveReadTools,
 	}
 }
 
@@ -179,6 +240,7 @@ func (s *PortfolioService) load() error {
 
 	prevTxLen := len(loaded.Transactions)
 	needsSave := loaded.Version < currentStateVersion
+	loaded = openStateSecrets(loaded, s.box)
 	s.state = normalizeState(loaded)
 	if needsSave || len(s.state.Transactions) != prevTxLen {
 		return s.saveLocked()
@@ -236,6 +298,66 @@ func normalizeState(st model.AppState) model.AppState {
 	if st.Settings.ACP.StockMCPArgs == nil {
 		st.Settings.ACP.StockMCPArgs = []string{}
 	}
+	// Migrate or normalize Provider profiles (v3+)
+	if len(st.Settings.Providers) == 0 {
+		st.Settings.Providers = []model.ProviderProfile{
+			defaultACPProviderProfile(st.Settings.ACP),
+		}
+	}
+	seenIDs := make(map[string]bool, len(st.Settings.Providers))
+	for i := range st.Settings.Providers {
+		p := &st.Settings.Providers[i]
+		if strings.TrimSpace(p.ID) == "" {
+			p.ID = uuid.NewString()
+		}
+		if seenIDs[p.ID] {
+			p.ID = uuid.NewString()
+		}
+		seenIDs[p.ID] = true
+		if p.Kind == "" {
+			p.Kind = model.ProviderOpenAI
+		}
+		if strings.TrimSpace(p.Name) == "" {
+			p.Name = string(p.Kind)
+		}
+		if p.Kind == model.ProviderACP {
+			if strings.TrimSpace(p.WorkDir) == "" {
+				p.WorkDir = acpclient.DefaultWorkspaceDir()
+			}
+			if p.Args == nil {
+				p.Args = []string{}
+			}
+			if p.StockMCPArgs == nil {
+				p.StockMCPArgs = []string{}
+			}
+			if p.Env == nil {
+				p.Env = map[string]string{}
+			}
+		}
+	}
+	if !seenIDs[st.Settings.ActiveProviderID] {
+		st.Settings.ActiveProviderID = st.Settings.Providers[0].ID
+	}
+	if st.Settings.VisionProviderID != "" && !seenIDs[st.Settings.VisionProviderID] {
+		st.Settings.VisionProviderID = ""
+	}
+	// Keep legacy ACP config mirrored from active ACP profile if present.
+	for _, p := range st.Settings.Providers {
+		if p.ID == st.Settings.ActiveProviderID && p.Kind == model.ProviderACP {
+			st.Settings.ACP = model.ACPConfig{
+				AgentPreset:          p.AgentPreset,
+				Command:              p.Command,
+				Args:                 p.Args,
+				WorkDir:              p.WorkDir,
+				Env:                  p.Env,
+				AttachStockMCP:       p.AttachStockMCP,
+				StockMCPCommand:      p.StockMCPCommand,
+				StockMCPArgs:         p.StockMCPArgs,
+				AutoApproveReadTools: p.AutoApproveReadTools,
+			}
+			break
+		}
+	}
 	// Prune orphaned transactions whose symbols are no longer in the watchlist.
 	if len(st.Transactions) > 0 {
 		watchSet := make(map[string]struct{}, len(st.Watchlist))
@@ -260,7 +382,8 @@ func (s *PortfolioService) saveLocked() error {
 		return fmt.Errorf("create state dir: %w", err)
 	}
 
-	payload, err := json.MarshalIndent(s.state, "", "  ")
+	sealed := sealStateSecrets(s.state, s.box)
+	payload, err := json.MarshalIndent(sealed, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal state: %w", err)
 	}
@@ -704,19 +827,21 @@ func (s *PortfolioService) DeleteInsight(id string) (model.AppState, error) {
 	return s.state, s.saveLocked()
 }
 
-// ExportStateJSON exports the entire persisted state as formatted JSON for backup.
+// ExportStateJSON exports the persisted state as formatted JSON for backup (API keys stripped).
 func (s *PortfolioService) ExportStateJSON() (string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	b, err := json.MarshalIndent(s.state, "", "  ")
+	sanitized := sanitizeStateForExport(s.state)
+	b, err := json.MarshalIndent(sanitized, "", "  ")
 	if err != nil {
 		return "", err
 	}
 	return string(b), nil
 }
 
-// ImportStateJSON restores application state from a JSON backup string.
+// ImportStateJSON restores application state from a JSON backup string,
+// preserving existing local API keys when the backup contains empty keys.
 func (s *PortfolioService) ImportStateJSON(raw string) (model.AppState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -725,8 +850,100 @@ func (s *PortfolioService) ImportStateJSON(raw string) (model.AppState, error) {
 	if err := json.Unmarshal([]byte(raw), &imported); err != nil {
 		return s.state, fmt.Errorf("JSON 格式无效: %w", err)
 	}
+	existingKeys := make(map[string]string, len(s.state.Settings.Providers))
+	for _, p := range s.state.Settings.Providers {
+		if p.ID != "" && p.APIKey != "" {
+			existingKeys[p.ID] = p.APIKey
+		}
+	}
+	for i := range imported.Settings.Providers {
+		p := &imported.Settings.Providers[i]
+		if p.APIKey == "" {
+			if k, ok := existingKeys[p.ID]; ok {
+				p.APIKey = k
+			}
+		}
+	}
 	s.state = normalizeState(imported)
 	return s.state, s.saveLocked()
+}
+
+func cloneProviders(src []model.ProviderProfile) []model.ProviderProfile {
+	if src == nil {
+		return nil
+	}
+	out := make([]model.ProviderProfile, len(src))
+	for i, p := range src {
+		cp := p
+		if p.Args != nil {
+			cp.Args = append([]string(nil), p.Args...)
+		}
+		if p.StockMCPArgs != nil {
+			cp.StockMCPArgs = append([]string(nil), p.StockMCPArgs...)
+		}
+		if p.Env != nil {
+			cp.Env = make(map[string]string, len(p.Env))
+			for k, v := range p.Env {
+				cp.Env[k] = v
+			}
+		}
+		out[i] = cp
+	}
+	return out
+}
+
+func sealStateSecrets(st model.AppState, box SecretBox) model.AppState {
+	if box == nil {
+		return st
+	}
+	cp := st
+	cp.Settings.Providers = cloneProviders(st.Settings.Providers)
+	for i := range cp.Settings.Providers {
+		if cp.Settings.Providers[i].APIKey != "" {
+			cp.Settings.Providers[i].APIKey = box.Seal(cp.Settings.Providers[i].APIKey)
+		}
+	}
+	return cp
+}
+
+func openStateSecrets(st model.AppState, box SecretBox) model.AppState {
+	if box == nil {
+		return st
+	}
+	cp := st
+	cp.Settings.Providers = cloneProviders(st.Settings.Providers)
+	for i := range cp.Settings.Providers {
+		if cp.Settings.Providers[i].APIKey != "" {
+			cp.Settings.Providers[i].APIKey = box.Open(cp.Settings.Providers[i].APIKey)
+		}
+	}
+	return cp
+}
+
+func sanitizeStateForExport(st model.AppState) model.AppState {
+	cp := st
+	cp.Settings.Providers = cloneProviders(st.Settings.Providers)
+	for i := range cp.Settings.Providers {
+		cp.Settings.Providers[i].APIKey = ""
+		for k := range cp.Settings.Providers[i].Env {
+			up := strings.ToUpper(k)
+			if strings.Contains(up, "KEY") || strings.Contains(up, "TOKEN") || strings.Contains(up, "SECRET") {
+				delete(cp.Settings.Providers[i].Env, k)
+			}
+		}
+	}
+	if cp.Settings.ACP.Env != nil {
+		envCopy := make(map[string]string, len(cp.Settings.ACP.Env))
+		for k, v := range cp.Settings.ACP.Env {
+			up := strings.ToUpper(k)
+			if strings.Contains(up, "KEY") || strings.Contains(up, "TOKEN") || strings.Contains(up, "SECRET") {
+				continue
+			}
+			envCopy[k] = v
+		}
+		cp.Settings.ACP.Env = envCopy
+	}
+	return cp
 }
 
 func (s *PortfolioService) ensureGroupLocked(group string) {

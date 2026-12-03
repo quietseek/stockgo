@@ -84,7 +84,43 @@ type FxRates struct {
 	Source    string  `json:"source"`
 }
 
-// ACPConfig holds local ACP agent and optional stock-sdk MCP settings.
+// ProviderKind identifies the protocol used by a configured Provider profile.
+type ProviderKind string
+
+const (
+	ProviderACP       ProviderKind = "acp"
+	ProviderOpenAI    ProviderKind = "openai"
+	ProviderAnthropic ProviderKind = "anthropic"
+	ProviderGemini    ProviderKind = "gemini"
+)
+
+// ProviderProfile represents a named AI provider configuration (local ACP or cloud HTTP API).
+type ProviderProfile struct {
+	ID   string       `json:"id"`
+	Name string       `json:"name"`
+	Kind ProviderKind `json:"kind"` // "acp" | "openai" | "anthropic" | "gemini"
+
+	// Cloud HTTP API fields (openai / anthropic / gemini)
+	BaseURL           string `json:"baseUrl,omitempty"`
+	APIKey            string `json:"apiKey,omitempty"`
+	Model             string `json:"model,omitempty"`
+	SupportsVision    bool   `json:"supportsVision,omitempty"`
+	EnableMarketTools bool   `json:"enableMarketTools,omitempty"`
+
+	// Local ACP fields (kind == "acp")
+	AgentPreset          string            `json:"agentPreset,omitempty"`
+	Command              string            `json:"command,omitempty"`
+	Args                 []string          `json:"args,omitempty"`
+	Installed            bool              `json:"installed,omitempty"`
+	WorkDir              string            `json:"workDir,omitempty"`
+	Env                  map[string]string `json:"env,omitempty"`
+	AttachStockMCP       bool              `json:"attachStockMcp,omitempty"`
+	StockMCPCommand      string            `json:"stockMcpCommand,omitempty"`
+	StockMCPArgs         []string          `json:"stockMcpArgs,omitempty"`
+	AutoApproveReadTools bool              `json:"autoApproveReadTools,omitempty"`
+}
+
+// ACPConfig holds local ACP agent and optional stock-sdk MCP settings (kept for compatibility).
 type ACPConfig struct {
 	AgentPreset          string            `json:"agentPreset"` // "opencode" | "claude" | "custom"
 	Command              string            `json:"command"`
@@ -99,14 +135,19 @@ type ACPConfig struct {
 
 // AppSettings stores user preferences and configuration.
 type AppSettings struct {
-	Theme              string        `json:"theme"`              // "dark" | "light"
-	ColorScheme        string        `json:"colorScheme"`        // "cn" (red up) | "us" (green up)
-	RefreshIntervalSec int           `json:"refreshIntervalSec"` // Polling interval in seconds
-	HideAmounts        bool          `json:"hideAmounts"`        // Privacy / stealth mode
-	CustomGroups       []string      `json:"customGroups"`
-	Indices            []IndexConfig `json:"indices"`
-	FxRates            FxRates       `json:"fxRates"`
-	ACP                ACPConfig     `json:"acp"`
+	Theme              string            `json:"theme"`              // "dark" | "light"
+	ColorScheme        string            `json:"colorScheme"`        // "cn" (red up) | "us" (green up)
+	RefreshIntervalSec int               `json:"refreshIntervalSec"` // Polling interval in seconds
+	HideAmounts        bool              `json:"hideAmounts"`        // Privacy / stealth mode
+	AutoCheckUpdate    *bool             `json:"autoCheckUpdate,omitempty"`
+	UpdateManifestURL  string            `json:"updateManifestUrl,omitempty"`
+	CustomGroups       []string          `json:"customGroups"`
+	Indices            []IndexConfig     `json:"indices"`
+	FxRates            FxRates           `json:"fxRates"`
+	ACP                ACPConfig         `json:"acp"`
+	Providers          []ProviderProfile `json:"providers"`
+	ActiveProviderID   string            `json:"activeProviderId"`
+	VisionProviderID   string            `json:"visionProviderId"`
 }
 
 // InsightBlock persists a single chronological timeline item (thought/text/tool/plan) in an AI insight.
@@ -199,11 +240,43 @@ type ACPEvent struct {
 	Status            *ACPStatus            `json:"status,omitempty"`
 }
 
-// WindowState represents the current desktop vs iTab mini-widget window state.
+// ProviderStatus describes the live state of the active Provider (local ACP or cloud HTTP API).
+type ProviderStatus struct {
+	ProviderID   string       `json:"providerId"`
+	ProviderName string       `json:"providerName"`
+	Kind         ProviderKind `json:"kind"`
+	Connected    bool         `json:"connected"`
+	Busy         bool         `json:"busy"`
+	Model        string       `json:"model"`
+	SessionID    string       `json:"sessionId"`
+	ToolsEnabled bool         `json:"toolsEnabled"`
+	LastError    string       `json:"lastError"`
+}
+
+// ProviderEvent is emitted to the frontend over Wails3 events ("provider:event") for all providers.
+type ProviderEvent struct {
+	Type              string                `json:"type"` // status | agent_chunk | thought_chunk | tool_call | tool_update | plan | permission_request | prompt_done | prompt_error | stderr
+	SessionID         string                `json:"sessionId,omitempty"`
+	Text              string                `json:"text,omitempty"`
+	ToolCallID        string                `json:"toolCallId,omitempty"`
+	ToolTitle         string                `json:"toolTitle,omitempty"`
+	ToolKind          string                `json:"toolKind,omitempty"`
+	ToolStatus        string                `json:"toolStatus,omitempty"`
+	ToolDetail        string                `json:"toolDetail,omitempty"`
+	StopReason        string                `json:"stopReason,omitempty"`
+	Error             string                `json:"error,omitempty"`
+	PermissionID      string                `json:"permissionId,omitempty"`
+	PermissionOptions []ACPPermissionOption `json:"permissionOptions,omitempty"`
+	Status            *ProviderStatus       `json:"status,omitempty"`
+}
+
+// WindowState represents the current desktop single-window adaptive & mini-widget state.
 type WindowState struct {
-	MiniMode    bool `json:"miniMode"`
-	AlwaysOnTop bool `json:"alwaysOnTop"`
-	Maximised   bool `json:"maximised"`
+	MiniMode         bool `json:"miniMode"`
+	AlwaysOnTop      bool `json:"alwaysOnTop"`
+	Maximised        bool `json:"maximised"`
+	Expanded         bool `json:"expanded"`
+	SidebarCollapsed bool `json:"sidebarCollapsed"`
 }
 
 // InspectorOpenPayload carries target symbol, active tab, and optional one-click action

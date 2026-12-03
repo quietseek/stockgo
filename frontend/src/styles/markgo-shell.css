@@ -1,0 +1,2797 @@
+/* ==========================================================================
+   MarkGo-aligned Design System, Single-Window Adaptive Shell & Mobile Layout
+   ========================================================================== */
+
+/* Transparent hover-reveal scrollbars (MarkGo signature) */
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+  border: 2.5px solid transparent;
+  background-clip: content-box;
+}
+*:hover::-webkit-scrollbar-thumb {
+  background-color: var(--border-strong);
+}
+
+/* Override harsh ambient gradients with MarkGo flat calm surface */
+.app-shell {
+  border: 0;
+  background: var(--bg-canvas);
+}
+
+/* ---------- MarkGo Quiet Icon Button ---------- */
+.mg-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+  --wails-draggable: no-drag;
+}
+.mg-icon-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.mg-icon-btn.is-active {
+  background: var(--surface-active);
+  color: var(--text-primary);
+}
+.mg-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ---------- MarkGo Custom Select ---------- */
+.mg-select {
+  position: relative;
+  width: 100%;
+}
+.mg-select-trigger {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  background: var(--surface-input);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+.mg-select-trigger:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+.mg-select.is-open .mg-select-trigger {
+  border-color: var(--primary);
+}
+.mg-select-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mg-select-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.mg-select-caret {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transition: transform 140ms ease;
+}
+.mg-select.is-open .mg-select-caret {
+  transform: rotate(180deg);
+}
+.mg-select-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 90;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.mg-select-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.mg-select-item:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.mg-select-item.is-active {
+  background: var(--surface-active);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.mg-select-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.mg-select-item-text {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.mg-select-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mg-select-item-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.mg-select-check {
+  color: var(--primary);
+  flex-shrink: 0;
+}
+
+/* ---------- MarkGo Segmented Control ---------- */
+.mg-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border-subtle);
+  --wails-draggable: no-drag;
+}
+.mg-segmented.is-full {
+  display: flex;
+  width: 100%;
+}
+.mg-segmented.is-full .mg-seg-btn {
+  flex: 1;
+  justify-content: center;
+}
+.mg-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.mg-segmented-sm .mg-seg-btn {
+  height: 24px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+.mg-segmented-md .mg-seg-btn {
+  height: 30px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+.mg-seg-btn:hover {
+  color: var(--text-primary);
+}
+.mg-seg-btn.is-active {
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+/* ---------- Desktop Single-Window Adaptive Shell (MarkGo Layout) ---------- */
+.mg-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  overflow: hidden;
+}
+
+.mg-titlebar {
+  height: 40px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  user-select: none;
+}
+.mg-titlebar-left,
+.mg-titlebar-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* Rolling Market Index Ticker in Titlebar Center (Full-Width Adaptive) */
+.mg-titlebar-ticker {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+  margin: 0 10px;
+  overflow: hidden;
+  --wails-draggable: drag;
+}
+.mg-mobile-ticker-bar {
+  flex: none;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+}
+.mg-ticker {
+  width: 100%;
+  overflow: hidden;
+  mask-image: linear-gradient(to right, transparent 0%, #000 6%, #000 94%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 6%, #000 94%, transparent 100%);
+}
+.mg-ticker-track {
+  display: flex;
+  width: max-content;
+  animation: mgTickerScroll 34s linear infinite;
+}
+.mg-ticker:hover .mg-ticker-track {
+  animation-play-state: paused;
+}
+.mg-ticker-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 18px;
+  padding-right: 18px;
+}
+.mg-ticker-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  white-space: nowrap;
+  font-size: 11.5px;
+}
+.mg-ticker-name {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+.mg-ticker-price {
+  font-weight: 600;
+}
+.mg-ticker-pct {
+  font-size: 11px;
+  font-weight: 500;
+  opacity: 0.92;
+}
+@keyframes mgTickerScroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.mg-workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+/* Left Watchlist Sidebar (Zones ① -> ② -> ③ -> ④) */
+.mg-left-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface-elevated);
+  overflow: hidden;
+}
+.mg-shell.is-expanded .mg-left-pane {
+  flex: 0 0 364px;
+  width: 364px;
+  border-right: 1px solid var(--border-subtle);
+}
+.mg-shell.is-expanded.is-sidebar-collapsed .mg-left-pane {
+  display: none;
+}
+
+/* Zone ①: Search Input + Image Import Trigger (aligned 44px height) */
+.mg-sidebar-search {
+  flex: none;
+  height: 44px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.mg-sidebar-search .phone-search-box {
+  flex: 1;
+  height: 30px;
+  border-radius: 7px;
+  background: var(--surface-input);
+  border: 1px solid var(--border-subtle);
+}
+.mg-sidebar-search .phone-search-box:focus-within {
+  border-color: var(--border-strong);
+}
+
+/* Zone ②: Category Dropdown + Scrollable Watchlist */
+.mg-sidebar-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.mg-watchlist {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 !important;
+  gap: 0 !important;
+}
+.mg-wl-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 8px 5px 10px;
+}
+.mg-wl-filter {
+  position: relative;
+  min-width: 0;
+}
+.mg-wl-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.mg-wl-filter-btn:hover,
+.mg-wl-filter-btn.is-open {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.mg-wl-filter-label {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mg-wl-filter-count {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+.mg-wl-filter-caret {
+  color: var(--text-muted);
+  transition: transform 140ms ease;
+}
+.mg-wl-filter-btn.is-open .mg-wl-filter-caret {
+  transform: rotate(180deg);
+}
+.mg-wl-filter-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  width: 196px;
+  max-height: 280px;
+  overflow-y: auto;
+  z-index: 80;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.mg-wl-actions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+.mg-watchlist .pw-col-head {
+  padding: 4px 12px 5px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.mg-watchlist .pw-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mg-watchlist .pw-row {
+  border-radius: 7px !important;
+  border: 1px solid transparent !important;
+  padding: 8px 10px !important;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+.mg-watchlist .pw-row:hover {
+  background: var(--surface-hover) !important;
+}
+.mg-watchlist .pw-row.is-selected {
+  background: var(--surface-active) !important;
+  border-color: var(--border-strong) !important;
+}
+
+/* Zone ③: Compact Simple Total Market Value Card */
+.mg-sidebar-asset {
+  flex: none;
+  padding: 8px 10px 8px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+}
+.mg-asset-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-muted);
+}
+.mg-asset-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.mg-asset-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.mg-asset-unit {
+  font-size: 10px;
+  opacity: 0.75;
+}
+.mg-asset-count {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-hover);
+  color: var(--text-secondary);
+}
+.mg-asset-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.mg-asset-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.mg-asset-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.mg-asset-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mg-asset-value {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.15;
+  white-space: nowrap;
+}
+.mg-asset-pnl-pair {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 0;
+}
+.mg-asset-pnl-line {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.mg-asset-pnl-line small {
+  font-size: 10px;
+  opacity: 0.85;
+}
+.mg-asset-pnl-k {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.mg-asset-extra {
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mg-asset-extra-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* Zone ④: Left Sidebar Bottom Action Bar (aligned 36px height) */
+.mg-sidebar-foot {
+  flex: none;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 8px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+}
+.mg-foot-grow {
+  flex: 1;
+}
+
+/* Right Detail / AI Pane */
+.mg-right-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-canvas);
+  overflow: hidden;
+}
+
+/* Right Sub-Toolbar (aligned 44px with Zone ①) */
+.mg-right-toolbar {
+  flex: none;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+}
+.mg-right-stock-chip {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+
+.mg-right-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Right Bottom Status Bar (aligned 36px with Zone ④) */
+.mg-right-statusbar {
+  flex: none;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 12px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.mg-status-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.mg-status-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mg-status-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.mg-status-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.mg-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  opacity: 0.55;
+  flex-shrink: 0;
+}
+.mg-dot.is-online {
+  background: #16a34a;
+  opacity: 1;
+}
+.mg-dot.is-busy {
+  background: #d97706;
+  opacity: 1;
+}
+.mg-dot.is-error {
+  background: #dc2626;
+  opacity: 1;
+}
+
+/* ---------- MarkGo Minimalist AI Panel ---------- */
+.mg-ai-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-canvas);
+}
+
+.mg-ai-topbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.mg-provider-picker {
+  position: relative;
+  min-width: 0;
+}
+.mg-provider-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  max-width: 240px;
+  transition: background var(--transition-fast);
+}
+.mg-provider-btn:hover {
+  background: var(--surface-hover);
+}
+.mg-provider-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border-subtle);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+.mg-provider-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+.mg-provider-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.2;
+  max-width: 165px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mg-provider-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  line-height: 1.2;
+}
+.mg-provider-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 268px;
+  z-index: 80;
+  padding: 5px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mg-dropdown-section {
+  padding: 5px 8px 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.mg-dropdown-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.mg-dropdown-item:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.mg-dropdown-item.is-active {
+  background: var(--surface-active);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.mg-dropdown-divider {
+  height: 1px;
+  background: var(--border-subtle);
+  margin: 4px 2px;
+}
+
+.mg-ai-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mg-ai-empty {
+  margin: auto 0;
+  padding: 24px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+}
+.mg-ai-empty-icon {
+  color: var(--text-muted);
+  opacity: 0.5;
+}
+.mg-ai-empty-tip {
+  font-size: 12px;
+  color: var(--text-muted);
+  max-width: 300px;
+  line-height: 1.55;
+}
+.mg-pill-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+  max-width: 380px;
+}
+.mg-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+.mg-pill-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.mg-pill-btn.is-primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-fg);
+}
+.mg-pill-btn.is-primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+.mg-pill-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* MarkGo Floating Rounded Composer */
+.mg-composer-wrap {
+  flex: none;
+  padding: 10px 14px 14px;
+  background: var(--bg-canvas);
+}
+.mg-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px 8px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-elevated);
+  transition: border-color var(--transition-fast);
+}
+.mg-composer:focus-within {
+  border-color: var(--text-muted);
+}
+.mg-composer textarea {
+  width: 100%;
+  min-height: 38px;
+  max-height: 132px;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.mg-composer textarea::placeholder {
+  color: var(--text-muted);
+}
+.mg-composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mg-context-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+.mg-context-pill.is-active {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.mg-send-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--primary);
+  color: var(--primary-fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: opacity var(--transition-fast), transform var(--transition-fast);
+}
+.mg-send-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+.mg-send-btn.is-stop {
+  background: var(--surface-active);
+  color: var(--text-primary);
+}
+
+/* ---------- MarkGo Split Instant-Save Settings ---------- */
+.mg-settings-modal {
+  width: 100%;
+  max-width: 720px !important;
+  height: min(600px, 84vh);
+  display: flex;
+  flex-direction: column;
+}
+.mg-settings-modal .modal-body {
+  padding: 0;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+}
+.mg-settings-shell {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+.mg-settings-nav {
+  width: 158px;
+  flex: none;
+  padding: 12px 8px;
+  border-right: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mg-settings-nav-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.mg-settings-nav-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.mg-settings-nav-btn.is-active {
+  background: var(--surface-active);
+  color: var(--text-primary);
+}
+.mg-settings-content {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.mg-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mg-settings-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.mg-settings-desc {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+.mg-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.mg-setting-row:last-child {
+  border-bottom: 0;
+}
+.mg-setting-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.mg-setting-label strong {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.mg-setting-label span {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* Provider Profile Cards in Settings */
+.mg-provider-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mg-provider-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+.mg-provider-card:hover {
+  background: var(--surface-hover);
+}
+.mg-provider-card.is-selected {
+  border-color: var(--primary);
+  background: var(--surface-muted);
+}
+.mg-provider-editor {
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mg-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--surface-active);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+}
+.mg-tag.is-primary {
+  background: var(--primary);
+  color: var(--primary-fg);
+}
+
+/* ---------- DialogSheet (Desktop Modal -> Mobile Bottom Sheet) ---------- */
+.mg-sheet-handle {
+  display: none;
+}
+
+/* ---------- Mobile Shell (3-Tab Bottom Bar + Push Page + Safe Area) ---------- */
+.mg-mobile-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+}
+.mg-mobile-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.mg-mobile-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.mg-mobile-tabbar {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+}
+.mg-mobile-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.mg-mobile-tab.is-active {
+  color: var(--text-primary);
+}
+
+/* Mobile Push Detail Overlay */
+.mg-push-page {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-canvas);
+  animation: mgSlideInRight 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes mgSlideInRight {
+  from {
+    transform: translateX(24px);
+    opacity: 0.4;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+/* Mobile Responsive & Touch Ergonomics */
+@media (max-width: 640px) {
+  .mg-sheet-backdrop {
+    padding: 0;
+    align-items: flex-end;
+  }
+  .mg-sheet-panel {
+    max-width: 100% !important;
+    width: 100%;
+    max-height: 90vh;
+    border-radius: 16px 16px 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    animation: mgSlideUp 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .mg-sheet-handle {
+    display: block;
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--border-strong);
+    margin: 8px auto 2px;
+  }
+  .mg-settings-shell {
+    flex-direction: column;
+  }
+  .mg-settings-nav {
+    width: 100%;
+    flex-direction: row;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 8px 10px;
+  }
+  .mg-settings-nav-btn {
+    width: auto;
+    white-space: nowrap;
+  }
+}
+
+@keyframes mgSlideUp {
+  from {
+    transform: translateY(28px);
+    opacity: 0.5;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@media (pointer: coarse) {
+  .mg-icon-btn {
+    min-width: 40px;
+    height: 40px;
+  }
+  .mg-seg-btn {
+    min-height: 34px;
+  }
+  .mg-select-trigger {
+    height: 42px;
+  }
+  .mg-select-item {
+    min-height: 40px;
+  }
+  .pw-row {
+    min-height: 58px;
+  }
+}
+
+/* ---------- Adaptive Responsive Stock Detail & TradingView Chart ---------- */
+.mg-detail-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  container-type: inline-size;
+  container-name: detail-pane;
+  background: var(--bg-canvas);
+}
+
+.mg-detail-inner {
+  width: 100%;
+  padding: 16px 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mg-detail-hero {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mg-detail-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mg-detail-name-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.mg-detail-name {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  line-height: 1.2;
+}
+
+.mg-detail-sub {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.mg-detail-quote-cta {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.mg-detail-price-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.mg-detail-price {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.05;
+}
+
+.mg-detail-change {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.mg-detail-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Auto-fitting Quote Metrics Strip */
+.mg-metrics-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 1px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+
+.mg-metric-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  background: var(--surface-elevated);
+  min-width: 0;
+}
+
+.mg-metric-k {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.mg-metric-v {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Market Live Status Pill */
+.mg-market-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+.mg-market-status .mg-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--text-muted);
+}
+.mg-market-status.is-live {
+  color: var(--text-primary);
+}
+.mg-market-status.is-live .mg-status-dot {
+  background: #22c55e;
+  box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.22);
+}
+
+/* Pro Chart + Depth Side Stage */
+.mg-chart-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.mg-depth-col {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.mg-depth-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+}
+
+.mg-depth-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mg-depth-weibi {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* 5-Level Order Book */
+.mg-ob-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mg-ob-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 30px 1fr auto;
+  align-items: center;
+  gap: 6px;
+  height: 23px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  overflow: hidden;
+}
+
+.mg-ob-bar {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  right: 0;
+  border-radius: 3px;
+  pointer-events: none;
+}
+.mg-ob-bar.is-ask {
+  background: var(--down-soft);
+  opacity: 0.7;
+}
+.mg-ob-bar.is-bid {
+  background: var(--up-soft);
+  opacity: 0.7;
+}
+
+.mg-ob-lvl {
+  position: relative;
+  z-index: 1;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.mg-ob-price {
+  position: relative;
+  z-index: 1;
+  font-weight: 600;
+}
+.mg-ob-vol {
+  position: relative;
+  z-index: 1;
+  color: var(--text-secondary);
+  font-size: 11px;
+  text-align: right;
+}
+
+.mg-ob-mid {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 6px;
+  margin: 2px 0;
+  border-top: 1px dashed var(--border-subtle);
+  border-bottom: 1px dashed var(--border-subtle);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+/* Inner/Outer & Large Order Ratio Bars */
+.mg-io-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.mg-io-labels {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.mg-ratio-track {
+  display: flex;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-muted);
+  gap: 1px;
+}
+.mg-ratio-up {
+  background: var(--up);
+}
+.mg-ratio-up-soft {
+  background: var(--up);
+  opacity: 0.42;
+}
+.mg-ratio-down {
+  background: var(--down);
+}
+.mg-ratio-down-soft {
+  background: var(--down);
+  opacity: 0.42;
+}
+.mg-ratio-bond {
+  background: #3b82f6;
+}
+.mg-ratio-cash {
+  background: var(--border-strong);
+}
+
+/* Range Gauge Side Panel (HK / US / Index) */
+.mg-gauge-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-muted);
+}
+
+.mg-gauge-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.mg-gauge-track {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border-subtle);
+  margin: 4px 0;
+}
+
+.mg-gauge-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--text-secondary);
+  opacity: 0.45;
+}
+
+.mg-gauge-dot {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--text-primary);
+  border: 2px solid var(--surface-elevated);
+  transform: translate(-50%, -50%);
+}
+
+.mg-gauge-ends {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.mg-gauge-chip-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.mg-gauge-stat {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.mg-gauge-stat strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* Fund Side Panel */
+.mg-fund-stage-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 7px;
+}
+
+.mg-fund-managers {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.mg-fund-mgr-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.mg-fund-mgr-row strong {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+/* TradingView Chart Section */
+.mg-chart-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+  min-width: 0;
+}
+
+.mg-chart-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mg-chart-adjust {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.mg-chart-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.mg-chart-indicators {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+.mg-ind-label {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  margin-right: 2px;
+}
+
+.mg-ind-btn {
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.mg-ind-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.mg-ind-btn.is-active {
+  background: var(--surface-active);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.mg-tv-chart-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+}
+
+.mg-chart-legend-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mg-chart-legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.mg-chart-legend-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+
+.mg-chart-ind-legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.mg-ind-sep {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.mg-leg-dim {
+  color: var(--text-muted);
+}
+
+.mg-chart-reset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.mg-chart-reset:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.mg-tv-canvas {
+  width: 100%;
+  position: relative;
+}
+
+.mg-chart-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+/* Chip Distribution Peak Histogram */
+.mg-chip-viz {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px 10px;
+  border-radius: 8px;
+  background: var(--surface-muted);
+}
+
+.mg-chip-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  text-align: right;
+}
+
+.mg-chip-bars-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 1px;
+  height: 132px;
+  border-left: 1px solid var(--border-subtle);
+  padding-left: 4px;
+}
+
+.mg-chip-bar-row {
+  flex: 1;
+  display: flex;
+  align-items: center;
+}
+
+.mg-chip-bar {
+  height: 100%;
+  min-height: 2px;
+  border-radius: 0 2px 2px 0;
+  transition: width 160ms ease;
+}
+.mg-chip-bar.is-profit {
+  background: var(--up);
+  opacity: 0.72;
+}
+.mg-chip-bar.is-trapped {
+  background: var(--down);
+  opacity: 0.52;
+}
+
+.mg-chip-marker {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px dashed var(--text-primary);
+  pointer-events: none;
+  display: flex;
+  justify-content: flex-end;
+}
+.mg-chip-marker span {
+  font-size: 10px;
+  line-height: 1.2;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  transform: translateY(-50%);
+}
+.mg-chip-marker.is-avg {
+  border-top-color: #f59e0b;
+}
+.mg-chip-marker.is-avg span {
+  color: #f59e0b;
+}
+
+/* Capital Flow 4-Tier Breakdown & 10-Day Bar Chart */
+.mg-tier-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.mg-tier-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: var(--surface-muted);
+  min-width: 0;
+}
+
+.mg-tier-k {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.mg-tier-cell strong {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mg-tier-pct {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.mg-flow-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.mg-flow-chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.mg-flow-bars {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(22px, 1fr));
+  gap: 5px;
+  height: 108px;
+  padding-top: 4px;
+}
+
+.mg-flow-bar-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+
+.mg-flow-bar-half {
+  width: 100%;
+  flex: 1;
+  display: flex;
+  justify-content: center;
+}
+.mg-flow-bar-half.is-top {
+  align-items: flex-end;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.mg-flow-bar-half.is-bottom {
+  align-items: flex-start;
+}
+
+.mg-flow-bar {
+  width: 68%;
+  max-width: 16px;
+  min-height: 2px;
+}
+.mg-flow-bar.is-up {
+  background: var(--up);
+  border-radius: 2px 2px 0 0;
+  opacity: 0.82;
+}
+.mg-flow-bar.is-down {
+  background: var(--down);
+  border-radius: 0 0 2px 2px;
+  opacity: 0.82;
+}
+
+.mg-flow-bar-date {
+  margin-top: 4px;
+  font-size: 9.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* Events / Anomalies / Dividends Lists */
+.mg-event-list,
+.mg-div-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mg-event-row {
+  display: grid;
+  grid-template-columns: 56px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-muted);
+  font-size: 12px;
+}
+
+.mg-event-time {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.mg-event-label {
+  font-weight: 500;
+}
+
+.mg-event-meta {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.mg-div-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--surface-muted);
+}
+
+.mg-div-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.mg-div-desc {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.mg-div-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* Lower Detail Cards */
+.mg-detail-lower {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+
+.mg-detail-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.mg-detail-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 15px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+}
+
+.mg-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mg-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.mg-pos-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 8px;
+}
+
+.mg-flow-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.mg-pos-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--surface-muted);
+  min-width: 0;
+}
+
+.mg-pos-cell span {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.mg-pos-cell strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mg-signal-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mg-signal-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.mg-signal-pill strong {
+  font-weight: 600;
+}
+.mg-signal-pill.is-up {
+  color: var(--up);
+  background: var(--up-soft);
+  border-color: transparent;
+}
+.mg-signal-pill.is-down {
+  color: var(--down);
+  background: var(--down-soft);
+  border-color: transparent;
+}
+
+.mg-empty-inline {
+  padding: 18px 10px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* Container Query: Wide / Maximised Adaptive 2-Column Layout */
+@container detail-pane (min-width: 780px) {
+  .mg-detail-inner {
+    padding: 18px 24px 28px;
+    gap: 16px;
+  }
+  .mg-detail-lower {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    align-items: start;
+  }
+}
+
+@container detail-pane (min-width: 860px) {
+  .mg-chart-stage {
+    grid-template-columns: minmax(0, 1fr) 256px;
+  }
+}
+
+@container detail-pane (min-width: 1120px) {
+  .mg-detail-inner {
+    padding: 20px 30px 32px;
+  }
+  .mg-chart-stage {
+    grid-template-columns: minmax(0, 1fr) 272px;
+  }
+  .mg-tv-canvas {
+    min-height: 410px;
+  }
+}
+
+
+/* ---------- MarkGo-style ACP & Cloud Provider Integration Cards ---------- */
+.mg-int-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mg-int-card {
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+  overflow: hidden;
+  transition: border-color var(--transition-fast);
+}
+.mg-int-card.is-open {
+  border-color: var(--border-strong);
+}
+
+.mg-int-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+}
+
+.mg-int-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mg-int-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mg-int-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.mg-int-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mg-int-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--surface-active);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 500;
+}
+.mg-int-badge.is-ok {
+  background: rgba(34, 197, 94, 0.14);
+  color: #22c55e;
+}
+.mg-int-badge.is-busy {
+  background: rgba(245, 158, 11, 0.14);
+  color: #f59e0b;
+}
+.mg-int-badge.is-err {
+  background: var(--up-soft);
+  color: var(--up);
+}
+
+.mg-int-more svg {
+  transition: transform 140ms ease;
+}
+.mg-int-more.is-open svg {
+  transform: rotate(180deg);
+}
+
+.mg-int-detail {
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mg-int-detail textarea.input {
+  min-height: 52px;
+  resize: vertical;
+  padding: 7px 9px;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.mg-int-detail-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.mg-int-add {
+  height: 36px;
+  border-radius: 8px;
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+.mg-int-add:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  border-color: var(--text-muted);
+}
+
+.mg-int-note {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.5;
+  margin: 0;
+}
+
+/* ---------- Update Notification Dot & MarkGo About Dialog ---------- */
+.mg-has-badge {
+  position: relative;
+}
+.mg-update-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--up);
+  box-shadow: 0 0 0 2px var(--surface-elevated);
+}
+.mg-settings-nav-btn .mg-update-dot {
+  position: static;
+  margin-left: auto;
+  box-shadow: none;
+}
+
+.mg-about-modal {
+  width: 100%;
+  max-width: 420px !important;
+}
+
+.mg-about {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 6px 6px 4px;
+  gap: 6px;
+}
+
+.mg-about-icon {
+  border-radius: 16px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+  margin-bottom: 4px;
+}
+
+.mg-about-name {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.mg-about-tagline {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.mg-about-update {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-muted);
+  text-align: left;
+}
+.mg-about-update.is-has-update {
+  border-color: var(--border-strong);
+  background: var(--surface-active);
+}
+
+.mg-about-version {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.mg-about-version strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.mg-about-version small {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.mg-about-progress {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  overflow: hidden;
+  margin-top: 2px;
+}
+.mg-about-progress span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width 160ms ease;
+}
+
+.mg-about-notes {
+  width: 100%;
+  margin-top: 4px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-muted);
+  text-align: left;
+}
+.mg-about-notes-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 5px;
+}
+.mg-about-notes-body {
+  margin: 0;
+  max-height: 120px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.mg-about-meta {
+  margin: 6px 0 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.mg-about-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.mg-about-link {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  text-decoration: none;
+}
+.mg-about-link:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+
+
+/* ---------- Ultra-Compact Asset Card & Daily Account P&L Heatmap ---------- */
+.mg-sidebar-asset {
+  padding: 6px 8px;
+}
+
+.mg-asset-card {
+  gap: 5px;
+  padding: 7px 9px;
+}
+
+.mg-asset-compact-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mg-asset-compact-left {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.mg-asset-card .mg-asset-value {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.mg-asset-today {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.mg-asset-today small {
+  font-size: 10px;
+  opacity: 0.85;
+}
+
+.mg-asset-subline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+/* ---------- Detail Page Wide Panoramic Stock Heatmap ---------- */
+.mg-detail-heatmap-card {
+  gap: 10px;
+}
+
+.mg-dhm-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.mg-dhm-telemetry {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.mg-hm-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  flex-shrink: 0;
+}
+
+.mg-hm-tab {
+  height: 22px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.mg-hm-tab:hover {
+  color: var(--text-primary);
+}
+.mg-hm-tab.is-active {
+  background: var(--surface-active);
+  color: var(--text-primary);
+}
+
+.mg-dhm-grid {
+  display: grid;
+  grid-template-columns: repeat(36, minmax(0, 1fr));
+  gap: 3.5px;
+}
+
+.mg-dhm-col {
+  display: flex;
+  flex-direction: column;
+  gap: 3.5px;
+}
+
+.mg-hm-cell {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 3px;
+  transition: transform 90ms ease, filter 90ms ease;
+}
+.mg-hm-cell:not(.is-future):hover {
+  transform: scale(1.22);
+  filter: brightness(1.18);
+  position: relative;
+  z-index: 2;
+}
+.mg-hm-cell.is-future {
+  opacity: 0.45;
+}
+.mg-hm-cell.is-today {
+  box-shadow: inset 0 0 0 1px var(--text-secondary);
+}
+
+.mg-hm-axis {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  opacity: 0.82;
+  line-height: 1;
+}
+
+.lv-0 {
+  background: rgba(255, 255, 255, 0.048);
+}
+[data-theme='light'] .lv-0 {
+  background: rgba(15, 23, 42, 0.065);
+}
+.lv-up-1 {
+  background: color-mix(in srgb, var(--up) 28%, var(--bg-canvas));
+}
+.lv-up-2 {
+  background: color-mix(in srgb, var(--up) 52%, var(--bg-canvas));
+}
+.lv-up-3 {
+  background: color-mix(in srgb, var(--up) 78%, var(--bg-canvas));
+}
+.lv-up-4 {
+  background: var(--up);
+}
+.lv-dn-1 {
+  background: color-mix(in srgb, var(--down) 28%, var(--bg-canvas));
+}
+.lv-dn-2 {
+  background: color-mix(in srgb, var(--down) 52%, var(--bg-canvas));
+}
+.lv-dn-3 {
+  background: color-mix(in srgb, var(--down) 78%, var(--bg-canvas));
+}
+.lv-dn-4 {
+  background: var(--down);
+}
+.lv-blue-1 {
+  background: color-mix(in srgb, #3b82f6 28%, var(--bg-canvas));
+}
+.lv-blue-2 {
+  background: color-mix(in srgb, #3b82f6 52%, var(--bg-canvas));
+}
+.lv-blue-3 {
+  background: color-mix(in srgb, #3b82f6 78%, var(--bg-canvas));
+}
+.lv-blue-4 {
+  background: #3b82f6;
+}
+
+/* ---------- Composer-Integrated Provider Switcher & Tools ---------- */
+.mg-composer-left,
+.mg-composer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.mg-composer-provider-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  max-width: 160px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-muted);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+.mg-composer-provider-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+.mg-composer-provider-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mg-provider-dropdown.is-upward {
+  top: auto;
+  bottom: calc(100% + 6px);
+  left: 0;
+}
+
+.mg-composer-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.mg-composer-tool-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.mg-composer-tool-btn.is-active {
+  background: var(--surface-active);
+  color: var(--text-primary);
+}
+.mg-composer-tool-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}

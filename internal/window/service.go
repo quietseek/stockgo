@@ -3,61 +3,61 @@ package window
 import (
 	"sync"
 
-	"github.com/google/uuid"
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"stockgo/internal/model"
 )
 
-// EventNameInspectorOpen notifies the dedicated Inspector window to switch symbol/tab/action.
-const EventNameInspectorOpen = "inspector:open"
-
 const (
-	normalDefaultW = 416
-	normalDefaultH = 748
-	normalMinW     = 360
-	normalMinH     = 540
+	compactDefaultW = 420
+	compactDefaultH = 748
+	compactMinW     = 360
+	compactMinH     = 540
+
+	expandedDefaultW = 940
+	expandedDefaultH = 748
+	expandedMinW     = 640
 
 	miniDefaultW = 336
 	miniDefaultH = 480
 	miniMinW     = 300
 	miniMinH     = 340
-
-	inspectorDefaultW = 460
-	inspectorDefaultH = 748
-	inspectorMinW     = 380
-	inspectorMinH     = 500
 )
 
-// WindowService manages the compact main window, mini floating widget, and the dedicated
-// secondary Detail + AI Insight inspector window.
+// WindowService manages the single-window adaptive desktop layout (compact watchlist,
+// expanded dual-pane / AI focus with collapsible sidebar, and mini floating widget).
 type WindowService struct {
 	mu               sync.Mutex
 	app              *application.App
 	win              *application.WebviewWindow
-	inspector        *application.WebviewWindow
-	inspectorPinned  bool
-	lastInspectorReq model.InspectorOpenPayload
 	miniMode         bool
 	alwaysOnTop      bool
-	savedW           int
-	savedH           int
-	savedX           int
-	savedY           int
-	hasSavedPos      bool
+	expanded         bool
+	sidebarCollapsed bool
+	wasExpanded      bool
 	wasMax           bool
+
+	compactW  int
+	compactH  int
+	expandedW int
+	expandedH int
+
+	savedX      int
+	savedY      int
+	hasSavedPos bool
 }
 
-// NewWindowService creates a WindowService instance.
+// NewWindowService creates a WindowService with sensible compact and expanded defaults.
 func NewWindowService() *WindowService {
 	return &WindowService{
-		savedW: normalDefaultW,
-		savedH: normalDefaultH,
+		compactW:  compactDefaultW,
+		compactH:  compactDefaultH,
+		expandedW: expandedDefaultW,
+		expandedH: expandedDefaultH,
 	}
 }
 
-// BindApp attaches the Wails3 application for spawning secondary windows and emitting events.
+// BindApp attaches the Wails3 application.
 func (s *WindowService) BindApp(app *application.App) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -71,39 +71,157 @@ func (s *WindowService) BindWindow(w *application.WebviewWindow) {
 	s.win = w
 }
 
-// GetWindowState returns the current mini-mode and pin state.
-func (s *WindowService) GetWindowState() model.WindowState {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *WindowService) snapshotLocked() model.WindowState {
 	maximised := false
 	if s.win != nil {
 		maximised = s.win.IsMaximised()
 	}
 	return model.WindowState{
-		MiniMode:    s.miniMode,
-		AlwaysOnTop: s.alwaysOnTop,
-		Maximised:   maximised,
+		MiniMode:         s.miniMode,
+		AlwaysOnTop:      s.alwaysOnTop,
+		Maximised:        maximised,
+		Expanded:         s.expanded,
+		SidebarCollapsed: s.sidebarCollapsed,
 	}
 }
 
-// SetMiniMode toggles between the compact main window and the iTab mini floating widget.
+// GetWindowState returns the current adaptive window state.
+func (s *WindowService) GetWindowState() model.WindowState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.snapshotLocked()
+}
+
+// SetExpanded toggles between the compact vertical watchlist and the expanded dual-pane workspace,
+// remembering the user's manually dragged dimensions for each mode.
+func (s *WindowService) SetExpanded(expanded bool, sidebarCollapsed bool) model.WindowState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.miniMode && expanded {
+		// Exit mini mode before expanding into full workspace.
+		s.miniMode = false
+		s.alwaysOnTop = false
+		if s.win != nil {
+			s.win.SetAlwaysOnTop(false)
+		}
+	}
+
+	if s.win == nil {
+		s.expanded = expanded
+		s.sidebarCollapsed = expanded && sidebarCollapsed
+		return s.snapshotLocked()
+	}
+
+	if expanded && !s.expanded {
+		if !s.win.IsMaximised() {
+			w, h := s.win.Size()
+			if w >= compactMinW && w < expandedMinW && h >= compactMinH {
+				s.compactW, s.compactH = w, h
+			}
+			// Only resize the window when it is currently narrower than expandedMinW.
+			if w < expandedMinW {
+				targetW := s.expandedW
+				if targetW < expandedMinW {
+					targetW = expandedDefaultW
+				}
+				targetH := s.expandedH
+				if targetH < compactMinH {
+					targetH = h
+				}
+				if targetH < compactMinH {
+					targetH = expandedDefaultH
+				}
+				s.win.SetMinSize(compactMinW, compactMinH)
+				s.win.SetSize(targetW, targetH)
+			}
+		}
+		s.expanded = true
+		s.sidebarCollapsed = sidebarCollapsed
+	} else if !expanded && s.expanded {
+		if s.win.IsMaximised() {
+			s.win.UnMaximise()
+		} else {
+			w, h := s.win.Size()
+			if w >= expandedMinW && h >= compactMinH {
+				s.expandedW, s.expandedH = w, h
+			}
+		}
+		targetW := s.compactW
+		if targetW < compactMinW {
+			targetW = compactDefaultW
+		}
+		targetH := s.compactH
+		if targetH < compactMinH {
+			targetH = compactDefaultH
+		}
+		s.win.SetMinSize(compactMinW, compactMinH)
+		s.win.SetSize(targetW, targetH)
+		s.expanded = false
+		s.sidebarCollapsed = false
+	} else {
+		s.sidebarCollapsed = expanded && sidebarCollapsed
+	}
+
+	return s.snapshotLocked()
+}
+
+// SyncExpanded syncs the logical expanded layout flag when the user manually resizes
+// or snaps/maximises the window via the OS, without overriding the window size.
+func (s *WindowService) SyncExpanded(expanded bool) model.WindowState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.miniMode {
+		return s.snapshotLocked()
+	}
+
+	s.expanded = expanded
+	if !expanded {
+		s.sidebarCollapsed = false
+	}
+	if s.win != nil && !s.win.IsMaximised() {
+		w, h := s.win.Size()
+		if expanded && w >= expandedMinW && h >= compactMinH {
+			s.expandedW, s.expandedH = w, h
+		} else if !expanded && w >= compactMinW && w < expandedMinW && h >= compactMinH {
+			s.compactW, s.compactH = w, h
+		}
+	}
+	return s.snapshotLocked()
+}
+
+// SetSidebarCollapsed toggles the collapsible left watchlist sidebar while expanded.
+func (s *WindowService) SetSidebarCollapsed(collapsed bool) model.WindowState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.expanded {
+		s.sidebarCollapsed = collapsed
+	}
+	return s.snapshotLocked()
+}
+
+// SetMiniMode toggles between the desktop workspace and the compact always-on-top floating widget.
 func (s *WindowService) SetMiniMode(enabled bool) model.WindowState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if s.win == nil {
 		s.miniMode = enabled
-		return model.WindowState{MiniMode: s.miniMode, AlwaysOnTop: s.alwaysOnTop}
+		return s.snapshotLocked()
 	}
 
 	if enabled && !s.miniMode {
 		s.wasMax = s.win.IsMaximised()
+		s.wasExpanded = s.expanded
 		if s.wasMax {
 			s.win.UnMaximise()
 		}
 		w, h := s.win.Size()
-		if w >= normalMinW && h >= normalMinH {
-			s.savedW, s.savedH = w, h
+		if s.expanded && w >= expandedMinW && h >= compactMinH {
+			s.expandedW, s.expandedH = w, h
+		} else if !s.expanded && w >= compactMinW && h >= compactMinH {
+			s.compactW, s.compactH = w, h
 		}
 		x, y := s.win.Position()
 		s.savedX, s.savedY = x, y
@@ -116,13 +234,21 @@ func (s *WindowService) SetMiniMode(enabled bool) model.WindowState {
 		s.alwaysOnTop = true
 	} else if !enabled && s.miniMode {
 		s.win.SetAlwaysOnTop(false)
-		s.win.SetMinSize(normalMinW, normalMinH)
-		targetW, targetH := s.savedW, s.savedH
-		if targetW < normalMinW {
-			targetW = normalDefaultW
+		s.win.SetMinSize(compactMinW, compactMinH)
+		var targetW, targetH int
+		if s.wasExpanded {
+			targetW, targetH = s.expandedW, s.expandedH
+			if targetW < expandedMinW {
+				targetW = expandedDefaultW
+			}
+		} else {
+			targetW, targetH = s.compactW, s.compactH
+			if targetW < compactMinW {
+				targetW = compactDefaultW
+			}
 		}
-		if targetH < normalMinH {
-			targetH = normalDefaultH
+		if targetH < compactMinH {
+			targetH = compactDefaultH
 		}
 		s.win.SetSize(targetW, targetH)
 		if s.hasSavedPos {
@@ -135,13 +261,10 @@ func (s *WindowService) SetMiniMode(enabled bool) model.WindowState {
 		}
 		s.miniMode = false
 		s.alwaysOnTop = false
+		s.expanded = s.wasExpanded
 	}
 
-	return model.WindowState{
-		MiniMode:    s.miniMode,
-		AlwaysOnTop: s.alwaysOnTop,
-		Maximised:   s.win.IsMaximised(),
-	}
+	return s.snapshotLocked()
 }
 
 // SetAlwaysOnTop pins or unpins the main window above other desktop windows.
@@ -153,15 +276,7 @@ func (s *WindowService) SetAlwaysOnTop(pin bool) model.WindowState {
 	if s.win != nil {
 		s.win.SetAlwaysOnTop(pin)
 	}
-	maximised := false
-	if s.win != nil {
-		maximised = s.win.IsMaximised()
-	}
-	return model.WindowState{
-		MiniMode:    s.miniMode,
-		AlwaysOnTop: s.alwaysOnTop,
-		Maximised:   maximised,
-	}
+	return s.snapshotLocked()
 }
 
 // Minimise minimises the main window.
@@ -174,25 +289,38 @@ func (s *WindowService) Minimise() {
 	}
 }
 
-// ToggleMaximise toggles main window maximised state in full mode.
+// ToggleMaximise toggles main window maximised state when not in mini mode.
+// Maximising automatically expands the right detail/AI pane so the workspace never shows a lone wide sidebar.
 func (s *WindowService) ToggleMaximise() model.WindowState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.win != nil && !s.miniMode {
+		wasMax := s.win.IsMaximised()
+		if !wasMax {
+			w, h := s.win.Size()
+			if !s.expanded && w >= compactMinW && w < expandedMinW && h >= compactMinH {
+				s.compactW, s.compactH = w, h
+			} else if s.expanded && w >= expandedMinW && h >= compactMinH {
+				s.expandedW, s.expandedH = w, h
+			}
+		}
 		s.win.ToggleMaximise()
+		if s.win.IsMaximised() {
+			s.expanded = true
+		} else {
+			w, _ := s.win.Size()
+			if w > 0 && w < expandedMinW {
+				s.expanded = false
+				s.sidebarCollapsed = false
+			} else if w >= expandedMinW {
+				s.expanded = true
+			}
+		}
 	}
-	maximised := false
-	if s.win != nil {
-		maximised = s.win.IsMaximised()
-	}
-	return model.WindowState{
-		MiniMode:    s.miniMode,
-		AlwaysOnTop: s.alwaysOnTop,
-		Maximised:   maximised,
-	}
+	return s.snapshotLocked()
 }
 
-// Close terminates the application cleanly (closing both main and inspector windows).
+// Close terminates the application cleanly.
 func (s *WindowService) Close() {
 	s.mu.Lock()
 	app := s.app
@@ -206,122 +334,4 @@ func (s *WindowService) Close() {
 	if win != nil {
 		win.Close()
 	}
-}
-
-// OpenInspector opens (or shows & focuses) the dedicated Stock Detail + AI Insight window.
-func (s *WindowService) OpenInspector(symbol string, tab string, autoAction string) model.InspectorOpenPayload {
-	if tab != "ai" {
-		tab = "detail"
-	}
-	payload := model.InspectorOpenPayload{
-		Symbol:     symbol,
-		Tab:        tab,
-		AutoAction: autoAction,
-		RequestID:  uuid.NewString(),
-	}
-
-	s.mu.Lock()
-	s.lastInspectorReq = payload
-	app := s.app
-	mainWin := s.win
-	insp := s.inspector
-	s.mu.Unlock()
-
-	if app == nil {
-		return payload
-	}
-
-	if insp == nil {
-		opts := application.WebviewWindowOptions{
-			Name:      "inspector",
-			Title:     "StockGo · 行情与洞察",
-			Width:     inspectorDefaultW,
-			Height:    inspectorDefaultH,
-			MinWidth:  inspectorMinW,
-			MinHeight: inspectorMinH,
-			Frameless: true,
-			Mac: application.MacWindow{
-				InvisibleTitleBarHeight: 40,
-				Backdrop:                application.MacBackdropTranslucent,
-				TitleBar:                application.MacTitleBarHiddenInset,
-			},
-			BackgroundColour: application.NewRGB(19, 20, 22),
-			URL:              "/?view=inspector",
-		}
-		insp = app.Window.NewWithOptions(opts)
-		insp.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
-			s.mu.Lock()
-			if s.inspector == insp {
-				s.inspector = nil
-			}
-			s.mu.Unlock()
-		})
-
-		if mainWin != nil {
-			mx, my := mainWin.Position()
-			mw, _ := mainWin.Size()
-			if mx >= 0 && my >= 0 {
-				insp.SetPosition(mx+mw+10, my)
-			}
-		}
-
-		s.mu.Lock()
-		s.inspector = insp
-		s.mu.Unlock()
-	} else {
-		insp.Show()
-		insp.Focus()
-	}
-
-	app.Event.Emit(EventNameInspectorOpen, payload)
-	return payload
-}
-
-// GetInspectorContext returns the most recent symbol/tab/action requested for the Inspector window.
-func (s *WindowService) GetInspectorContext() model.InspectorOpenPayload {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.lastInspectorReq
-}
-
-// CloseInspector hides the dedicated Inspector window for instant reopening without cold-start flicker.
-func (s *WindowService) CloseInspector() {
-	s.mu.Lock()
-	insp := s.inspector
-	s.mu.Unlock()
-	if insp != nil {
-		insp.Hide()
-	}
-}
-
-// MinimiseInspector minimises the dedicated Inspector window.
-func (s *WindowService) MinimiseInspector() {
-	s.mu.Lock()
-	insp := s.inspector
-	s.mu.Unlock()
-	if insp != nil {
-		insp.Minimise()
-	}
-}
-
-// ToggleMaximiseInspector toggles maximised state of the dedicated Inspector window.
-func (s *WindowService) ToggleMaximiseInspector() {
-	s.mu.Lock()
-	insp := s.inspector
-	s.mu.Unlock()
-	if insp != nil {
-		insp.ToggleMaximise()
-	}
-}
-
-// SetInspectorAlwaysOnTop pins or unpins the Inspector window.
-func (s *WindowService) SetInspectorAlwaysOnTop(pin bool) bool {
-	s.mu.Lock()
-	s.inspectorPinned = pin
-	insp := s.inspector
-	s.mu.Unlock()
-	if insp != nil {
-		insp.SetAlwaysOnTop(pin)
-	}
-	return pin
 }

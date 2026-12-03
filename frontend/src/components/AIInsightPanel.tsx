@@ -5,12 +5,11 @@ import {
   AlertCircle,
   ArrowUp,
   Check,
-  ChevronUp,
-  Cpu,
+  ChevronDown,
   History,
   Loader2,
-  Plug,
-  Power,
+  Paperclip,
+  Settings,
   ShieldAlert,
   Sparkles,
   Square,
@@ -19,23 +18,22 @@ import {
   Wrench,
 } from 'lucide-react';
 import type {
-  ACPConfig,
-  ACPStatus,
   AssistantBlock,
   ChatTurn,
-  DetectedAgent,
-  DetectedEnvironment,
   InsightRecord,
   PendingPermission,
+  ProviderProfile,
+  ProviderStatus,
   WatchlistItem,
 } from '../types/domain';
+import { isMobilePlatform } from '../services/wailsBridge';
 import { normalizeSymbolKey } from '../utils/format';
 
 interface AIInsightPanelProps {
-  acpStatus: ACPStatus;
-  acpConfig: ACPConfig;
-  detectedEnv: DetectedEnvironment | null;
-  acpConnecting: boolean;
+  providers: ProviderProfile[];
+  activeProvider: ProviderProfile | null;
+  providerStatus: ProviderStatus;
+  providerSwitching: boolean;
   selectedItem: WatchlistItem | null;
   turns: ChatTurn[];
   pendingPermission: PendingPermission | null;
@@ -43,13 +41,11 @@ interface AIInsightPanelProps {
   onQuickStockDiagnose: () => void;
   onQuickPortfolioReview: () => void;
   onQuickMarketBriefing: () => void;
-  onSendMessage: (text: string) => void;
+  onSendMessage: (text: string, includeSelectedContext: boolean) => void;
   onCancelPrompt: () => void;
   onNewSession: () => void;
-  onSelectAgent: (agent: DetectedAgent) => void;
-  onToggleMCP: (enabled: boolean) => void;
-  onConnectDefault: () => void;
-  onDisconnectACP: () => void;
+  onSwitchProvider: (profile: ProviderProfile) => void;
+  onOpenProviderSettings: () => void;
   onRespondPermission: (permissionId: string, optionId: string, cancelled: boolean) => void;
   onLoadInsight: (record: InsightRecord) => void;
   onDeleteInsight: (id: string) => void;
@@ -93,12 +89,12 @@ const TimelineBlocks: React.FC<{ blocks: AssistantBlock[] }> = ({ blocks }) => (
             <span className="ai-tool-name">
               <Wrench size={11} style={{ flexShrink: 0, opacity: 0.7 }} />
               <span className="num" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {block.title || block.toolKind || '工具调用'}
+                {block.title || block.toolKind || '行情查询'}
               </span>
             </span>
             <span className="ai-tool-status">
               {isDone ? (
-                <Check size={12} style={{ color: '#10b981' }} />
+                <Check size={12} style={{ color: '#16a34a' }} />
               ) : isErr ? (
                 <AlertCircle size={12} style={{ color: 'var(--up)' }} />
               ) : (
@@ -125,10 +121,10 @@ const TimelineBlocks: React.FC<{ blocks: AssistantBlock[] }> = ({ blocks }) => (
 );
 
 export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
-  acpStatus,
-  acpConfig,
-  detectedEnv,
-  acpConnecting,
+  providers,
+  activeProvider,
+  providerStatus,
+  providerSwitching,
   selectedItem,
   turns,
   pendingPermission,
@@ -139,459 +135,402 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
   onSendMessage,
   onCancelPrompt,
   onNewSession,
-  onSelectAgent,
-  onToggleMCP,
-  onConnectDefault,
-  onDisconnectACP,
+  onSwitchProvider,
+  onOpenProviderSettings,
   onRespondPermission,
   onLoadInsight,
   onDeleteInsight,
 }) => {
+  const mobile = isMobilePlatform();
   const [input, setInput] = useState('');
+  const [includeContext, setIncludeContext] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
-  const [historyFilter, setHistoryFilter] = useState<'current' | 'all'>('all');
-  const [acpMenuOpen, setAcpMenuOpen] = useState(false);
+  const [historyFilter, setHistoryFilter] = useState<'current' | 'all'>('current');
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const selectedKey = selectedItem ? normalizeSymbolKey(selectedItem.symbol) : '';
-
-  const stockInsights = useMemo(
+  const visibleProviders = useMemo(
     () =>
-      selectedKey
-        ? savedInsights.filter((r) => r.symbol && normalizeSymbolKey(r.symbol) === selectedKey)
-        : [],
-    [savedInsights, selectedKey]
+      providers.filter((p) => {
+        if (mobile && p.kind === 'acp') return false;
+        if (p.kind === 'acp' && p.installed === false && p.id !== activeProvider?.id) return false;
+        return true;
+      }),
+    [providers, mobile, activeProvider?.id]
   );
 
-  const visibleHistory = historyFilter === 'current' && selectedKey ? stockInsights : savedInsights;
+  const selectedKey = selectedItem ? normalizeSymbolKey(selectedItem.symbol) : '';
 
-  const activeAgentLabel = useMemo(() => {
-    if (acpStatus.connected && acpStatus.agentName) return acpStatus.agentName;
-    const preset = detectedEnv?.agents.find((a) => a.id === acpConfig.agentPreset);
-    if (preset) return preset.name;
-    return acpConfig.command || 'ACP';
-  }, [acpStatus.connected, acpStatus.agentName, detectedEnv?.agents, acpConfig.agentPreset, acpConfig.command]);
+  // Close popovers and reset filter when switching target stock
+  useEffect(() => {
+    setShowHistory(false);
+    setMenuOpen(false);
+    setHistoryFilter(selectedKey ? 'current' : 'all');
+  }, [selectedKey]);
+
+  const filteredInsights = useMemo(() => {
+    if (historyFilter === 'current' && selectedKey) {
+      return savedInsights.filter((rec) => normalizeSymbolKey(rec.symbol) === selectedKey);
+    }
+    return savedInsights;
+  }, [savedInsights, historyFilter, selectedKey]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [turns, pendingPermission]);
 
-  // Auto-resize textarea height like Antigravity composer
   useEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(148, Math.max(44, el.scrollHeight))}px`;
-  }, [input]);
-
-  // Close ACP selector menu on outside click
-  useEffect(() => {
-    if (!acpMenuOpen) return;
-    const onDown = (e: MouseEvent) => {
+    if (!menuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setAcpMenuOpen(false);
+        setMenuOpen(false);
       }
     };
-    window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
-  }, [acpMenuOpen]);
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [menuOpen]);
 
-  const handleSend = () => {
+  const handleSubmit = () => {
     const trimmed = input.trim();
-    if (!trimmed || acpStatus.busy) return;
+    if (!trimmed || providerStatus.busy) return;
+    onSendMessage(trimmed, includeContext);
     setInput('');
-    setShowHistory(false);
-    onSendMessage(trimmed);
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+    }
   };
 
+  const dotStatusClass = providerStatus.busy || providerSwitching
+    ? 'is-busy'
+    : providerStatus.connected || (activeProvider && activeProvider.kind !== 'acp' && activeProvider.apiKey)
+      ? 'is-online'
+      : providerStatus.lastError
+        ? 'is-error'
+        : '';
+
   return (
-    <div className="ai-panel">
-      {/* Main Feed or History Drawer */}
+    <div className="mg-ai-panel">
+      {/* Main Scroll Area: History View or Stock-Bound Chat Timeline (no redundant topbar) */}
       {showHistory ? (
-        <div className="ai-messages">
-          <div className="section-header">
-            <div className="segmented">
+        <div className="mg-ai-scroll">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <strong style={{ fontSize: 12.5 }}>历史洞察 ({filteredInsights.length})</strong>
+            <div style={{ display: 'flex', gap: 4 }}>
               {selectedItem && (
                 <button
                   type="button"
-                  className={historyFilter === 'current' ? 'is-active' : ''}
+                  className={`mg-icon-btn ${historyFilter === 'current' ? 'is-active' : ''}`}
                   onClick={() => setHistoryFilter('current')}
                 >
-                  {selectedItem.name} ({stockInsights.length})
+                  {selectedItem.name}
                 </button>
               )}
               <button
                 type="button"
-                className={historyFilter === 'all' || !selectedItem ? 'is-active' : ''}
+                className={`mg-icon-btn ${historyFilter === 'all' ? 'is-active' : ''}`}
                 onClick={() => setHistoryFilter('all')}
               >
-                全部 ({savedInsights.length})
+                全部
               </button>
             </div>
-            <button className="btn btn-sm" onClick={() => setShowHistory(false)}>
-              返回
-            </button>
           </div>
 
-          {visibleHistory.length === 0 ? (
-            <div className="empty-state">暂无记录</div>
+          {filteredInsights.length === 0 ? (
+            <div className="mg-ai-empty">
+              <div className="mg-ai-empty-tip">
+                {historyFilter === 'current' && selectedItem
+                  ? `暂无 ${selectedItem.name} 的历史洞察记录`
+                  : '暂无历史洞察归档'}
+              </div>
+            </div>
           ) : (
-            visibleHistory.map((rec) => (
-              <div
-                key={rec.id}
-                className="ai-bubble is-assistant"
-                style={{ cursor: 'pointer' }}
-                onClick={() => {
-                  onLoadInsight(rec);
-                  setShowHistory(false);
-                }}
-              >
-                <div className="section-header" style={{ marginBottom: 6 }}>
-                  <div style={{ minWidth: 0 }}>
+            <div className="mg-provider-list">
+              {filteredInsights.map((rec) => (
+                <div
+                  key={rec.id}
+                  className="mg-provider-card"
+                  onClick={() => {
+                    onLoadInsight(rec);
+                    setShowHistory(false);
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span style={{ fontWeight: 700, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <span className="mg-tag">{scopeBadgeLabel(rec)}</span>
+                      <span
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: 500,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
                         {rec.title}
                       </span>
-                      <span className="group-chip num">{scopeBadgeLabel(rec)}</span>
                     </div>
-                    <div className="num" style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                    <div className="num" style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 3 }}>
                       {rec.agentName} · {formatShortTime(rec.createdAt)}
                     </div>
                   </div>
                   <button
-                    className="icon-action btn-danger"
+                    type="button"
+                    className="mg-icon-btn"
+                    title="删除记录"
                     onClick={(e) => {
                       e.stopPropagation();
                       onDeleteInsight(rec.id);
                     }}
-                    title="删除"
                   >
-                    <Trash2 size={12} />
+                    <Trash2 size={13} />
                   </button>
                 </div>
-                <div
-                  className="ai-markdown"
-                  style={{
-                    maxHeight: 96,
-                    overflow: 'hidden',
-                    WebkitMaskImage: 'linear-gradient(to bottom, #000 62%, transparent 100%)',
-                    maskImage: 'linear-gradient(to bottom, #000 62%, transparent 100%)',
-                  }}
-                >
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{rec.response}</ReactMarkdown>
-                </div>
-              </div>
-            ))
+              ))}
+            </div>
           )}
         </div>
       ) : (
-        <div className="ai-messages">
+        <div className="mg-ai-scroll">
           {turns.length === 0 ? (
-            <div className="empty-state" style={{ marginTop: 64 }}>
-              <Sparkles size={20} style={{ color: 'var(--text-muted)' }} />
-              <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                选择下方指令或直接提问
-              </span>
-              {acpStatus.lastError && (
-                <div style={{ color: 'var(--up)', fontSize: 11.5, maxWidth: 330, wordBreak: 'break-word' }}>
-                  {acpStatus.lastError}
+            <div className="mg-ai-empty">
+              <Sparkles size={26} strokeWidth={1.4} className="mg-ai-empty-icon" />
+              <div className="mg-ai-empty-tip">
+                {selectedItem
+                  ? `尚未对「${selectedItem.name} (${selectedItem.code})」生成洞察，点击下方快捷指令或直接提问。`
+                  : '选择快捷分析指令或直接输入投研问题，系统将结合实时行情与持仓流水流式作答。'}
+              </div>
+
+              <div className="mg-pill-actions">
+                {selectedItem && (
+                  <button
+                    type="button"
+                    className="mg-pill-btn is-primary"
+                    disabled={providerStatus.busy}
+                    onClick={onQuickStockDiagnose}
+                  >
+                    <Sparkles size={12} /> 深度诊断 {selectedItem.name}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="mg-pill-btn"
+                  disabled={providerStatus.busy}
+                  onClick={onQuickPortfolioReview}
+                >
+                  组合复盘
+                </button>
+                <button
+                  type="button"
+                  className="mg-pill-btn"
+                  disabled={providerStatus.busy}
+                  onClick={onQuickMarketBriefing}
+                >
+                  盘面速报
+                </button>
+              </div>
+
+              {providerStatus.lastError && (
+                <div
+                  style={{
+                    marginTop: 4,
+                    padding: '6px 10px',
+                    borderRadius: 7,
+                    fontSize: 11.5,
+                    color: 'var(--up)',
+                    background: 'var(--up-soft)',
+                    maxWidth: 340,
+                  }}
+                >
+                  {providerStatus.lastError}
                 </div>
               )}
             </div>
           ) : (
-            turns.map((turn) => {
-              if (turn.role === 'user') {
-                return (
-                  <div key={turn.id} className="ai-bubble is-user">
-                    {turn.title ? (
-                      <div style={{ fontWeight: 600, fontSize: 12.5 }}>{turn.title}</div>
-                    ) : (
-                      <div style={{ whiteSpace: 'pre-wrap' }}>{turn.content}</div>
-                    )}
-                  </div>
-                );
-              }
-
-              const blocks =
-                turn.blocks && turn.blocks.length > 0
-                  ? turn.blocks
-                  : turn.content
-                  ? [{ id: `${turn.id}-text`, kind: 'text' as const, text: turn.content }]
-                  : [];
-
-              return (
-                <div key={turn.id} className="ai-bubble is-assistant">
-                  <div className="section-header" style={{ marginBottom: 8 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)' }}>
-                        {turn.agentName || acpStatus.agentName || 'ACP'} {turn.streaming ? '· 生成中...' : ''}
-                      </span>
-                      {!turn.streaming && turn.createdAt && (
-                        <span className="num" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
-                          {formatShortTime(turn.createdAt)}
-                        </span>
+            <>
+              {turns.map((turn) => (
+                <div key={turn.id} className={`ai-turn is-${turn.role}`}>
+                  {turn.role === 'user' ? (
+                    <div className="ai-user-bubble">{turn.title || turn.content}</div>
+                  ) : (
+                    <div className="ai-assistant-body">
+                      {turn.blocks && turn.blocks.length > 0 ? (
+                        <TimelineBlocks blocks={turn.blocks} />
+                      ) : turn.content ? (
+                        <div className="ai-markdown">
+                          <ReactMarkdown remarkPlugins={[remarkGfm]}>{turn.content}</ReactMarkdown>
+                        </div>
+                      ) : turn.streaming ? (
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)' }}>
+                          <Loader2 size={13} className="spin" /> 思考与拉取行情中...
+                        </div>
+                      ) : null}
+                      {turn.error && (
+                        <div style={{ marginTop: 6, fontSize: 12, color: 'var(--up)' }}>{turn.error}</div>
                       )}
                     </div>
-                    {!turn.streaming && turn.insightId && (
-                      <button
-                        className="icon-action btn-danger"
-                        title="删除"
-                        onClick={() => onDeleteInsight(turn.insightId!)}
-                      >
-                        <Trash2 size={12} />
-                      </button>
-                    )}
-                  </div>
-
-                  {blocks.length > 0 && <TimelineBlocks blocks={blocks} />}
-
-                  {blocks.length === 0 && turn.streaming && !turn.error && (
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>思考中...</div>
-                  )}
-
-                  {turn.error && (
-                    <div style={{ color: 'var(--up)', fontSize: 12, marginTop: 6 }}>{turn.error}</div>
                   )}
                 </div>
-              );
-            })
-          )}
+              ))}
 
-          {/* Interactive ACP Permission Request */}
-          {pendingPermission && (
-            <div className="permission-card">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 700 }}>
-                <ShieldAlert size={15} /> 权限确认
-              </div>
-              <div style={{ fontSize: 12, color: 'var(--text-primary)' }}>
-                {pendingPermission.toolTitle || pendingPermission.toolKind || '工具调用'}
-              </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {pendingPermission.options.map((opt) => (
-                  <button
-                    key={opt.optionId}
-                    className="btn btn-sm btn-primary"
-                    onClick={() => onRespondPermission(pendingPermission.permissionId, opt.optionId, false)}
-                  >
-                    {opt.name}
-                  </button>
-                ))}
-                <button
-                  className="btn btn-sm btn-danger"
-                  onClick={() => onRespondPermission(pendingPermission.permissionId, '', true)}
-                >
-                  拒绝
-                </button>
-              </div>
-            </div>
-          )}
+              {pendingPermission && (
+                <div className="mg-provider-editor">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600 }}>
+                    <ShieldAlert size={14} style={{ color: 'var(--amber)' }} />
+                    <span>请求执行权限：{pendingPermission.toolTitle}</span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {pendingPermission.options.map((opt) => (
+                      <button
+                        key={opt.optionId}
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => onRespondPermission(pendingPermission.permissionId, opt.optionId, false)}
+                      >
+                        {opt.name}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => onRespondPermission(pendingPermission.permissionId, '', true)}
+                    >
+                      拒绝
+                    </button>
+                  </div>
+                </div>
+              )}
 
-          <div ref={bottomRef} />
+              <div ref={bottomRef} />
+            </>
+          )}
         </div>
       )}
 
-      {/* Antigravity-Style Unified Composer Area */}
-      <div className="ag-composer-wrap">
-        {/* Compact Quick Prompt Chips */}
-        <div className="ag-quick-row">
-          <button
-            type="button"
-            className="ag-chip"
-            disabled={acpStatus.busy || !selectedItem}
-            onClick={() => {
-              setShowHistory(false);
-              onQuickStockDiagnose();
-            }}
-          >
-            <Sparkles size={11} /> 诊断 {selectedItem ? selectedItem.name : '标的'}
-          </button>
-          <button
-            type="button"
-            className="ag-chip"
-            disabled={acpStatus.busy}
-            onClick={() => {
-              setShowHistory(false);
-              onQuickPortfolioReview();
-            }}
-          >
-            组合复盘
-          </button>
-          <button
-            type="button"
-            className="ag-chip"
-            disabled={acpStatus.busy}
-            onClick={() => {
-              setShowHistory(false);
-              onQuickMarketBriefing();
-            }}
-          >
-            盘面速报
-          </button>
-        </div>
-
-        {/* Elevated Composite Input Box */}
-        <div className="ag-composer-box">
+      {/* Unified Floating Rounded Composer with Integrated Provider Switcher, New Chat & History */}
+      <div className="mg-composer-wrap">
+        <div className="mg-composer">
           <textarea
             ref={textareaRef}
             rows={2}
-            className="ag-composer-input"
-            placeholder="提问行情、持仓策略，或点击上方快捷指令..."
+            placeholder={
+              selectedItem
+                ? `向 ${activeProvider?.name || 'AI'} 提问，如分析 ${selectedItem.name} 的支撑位与仓位建议...`
+                : `向 ${activeProvider?.name || 'AI'} 提问或输入分析指令...`
+            }
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              setInput(e.target.value);
+              e.target.style.height = 'auto';
+              e.target.style.height = `${Math.min(e.target.scrollHeight, 132)}px`;
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                handleSend();
+                handleSubmit();
               }
             }}
           />
 
-          <div className="ag-composer-bar">
-            {/* Left: Inline ACP Agent Switcher + MCP */}
-            <div className="ag-acp-anchor" ref={menuRef}>
-              <button
-                type="button"
-                className="ag-acp-trigger"
-                onClick={() => setAcpMenuOpen((o) => !o)}
-                title="切换 ACP Agent 与 MCP"
-              >
-                <span
-                  className={`acp-dot ${
-                    acpConnecting || acpStatus.busy
-                      ? 'is-busy'
-                      : acpStatus.connected
-                      ? 'is-online'
-                      : ''
-                  }`}
-                />
-                <span className="ag-acp-label">
-                  {acpConnecting ? '连接中...' : activeAgentLabel}
-                </span>
-                {(acpStatus.connected ? acpStatus.mcpAttached : acpConfig.attachStockMcp) && (
-                  <span className="ag-mcp-tag">MCP</span>
-                )}
-                <ChevronUp
-                  size={12}
-                  style={{
-                    color: 'var(--text-muted)',
-                    transform: acpMenuOpen ? 'rotate(180deg)' : 'none',
-                    transition: 'transform 140ms ease',
-                  }}
-                />
-              </button>
+          <div className="mg-composer-foot">
+            <div className="mg-composer-left">
+              {/* Upward Provider / ACP Switcher */}
+              <div className="mg-provider-picker" ref={menuRef}>
+                <button
+                  type="button"
+                  className="mg-composer-provider-btn"
+                  onClick={() => setMenuOpen((v) => !v)}
+                  title="切换供应商 / ACP"
+                >
+                  <span className={`mg-dot ${dotStatusClass}`} />
+                  <span className="mg-composer-provider-name">
+                    {providerSwitching ? '连接中…' : activeProvider?.name || '配置供应商'}
+                  </span>
+                  <ChevronDown size={12} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+                </button>
 
-              {acpMenuOpen && (
-                <div className="ag-acp-menu">
-                  <div className="ag-menu-section">ACP Agent</div>
-                  {(detectedEnv?.agents ?? []).map((ag) => {
-                    const isSelected = acpConfig.agentPreset === ag.id;
-                    return (
-                      <button
-                        key={ag.id}
-                        type="button"
-                        className={`ag-menu-item ${isSelected ? 'is-selected' : ''}`}
-                        disabled={acpConnecting || acpStatus.busy}
-                        onClick={() => {
-                          setAcpMenuOpen(false);
-                          onSelectAgent(ag);
-                        }}
-                      >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-                          <Cpu size={12} style={{ opacity: ag.available ? 0.9 : 0.35, flexShrink: 0 }} />
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {ag.name}
+                {menuOpen && (
+                  <div className="mg-provider-dropdown is-upward">
+                    <div className="mg-dropdown-section">切换供应商</div>
+                    {visibleProviders.map((p) => {
+                      const active = activeProvider?.id === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className={`mg-dropdown-item ${active ? 'is-active' : ''}`}
+                          onClick={() => {
+                            setMenuOpen(false);
+                            onSwitchProvider(p);
+                          }}
+                        >
+                          <span style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {p.name}
+                            </span>
+                            <span className="num" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                              {p.kind === 'acp' ? '本地 ACP' : p.model || p.kind}
+                            </span>
                           </span>
-                        </span>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10.5, color: 'var(--text-muted)' }}>
-                          {!ag.available && <span>未装</span>}
-                          {isSelected && <Check size={12} style={{ color: 'var(--text-primary)' }} />}
-                        </span>
-                      </button>
-                    );
-                  })}
-
-                  <div className="ag-menu-divider" />
-
-                  <label className="ag-menu-toggle">
-                    <span>stock-sdk MCP</span>
-                    <input
-                      type="checkbox"
-                      checked={acpConfig.attachStockMcp}
-                      disabled={acpConnecting || acpStatus.busy}
-                      onChange={(e) => onToggleMCP(e.target.checked)}
-                    />
-                  </label>
-
-                  <div className="ag-menu-divider" />
-
-                  {acpStatus.connected ? (
+                          {active && <Check size={13} />}
+                        </button>
+                      );
+                    })}
+                    <div className="mg-dropdown-divider" />
                     <button
                       type="button"
-                      className="ag-menu-item btn-danger"
+                      className="mg-dropdown-item"
                       onClick={() => {
-                        setAcpMenuOpen(false);
-                        onDisconnectACP();
+                        setMenuOpen(false);
+                        onOpenProviderSettings();
                       }}
                     >
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <Power size={12} /> 断开当前连接
+                        <Settings size={12} /> 管理供应商配置
                       </span>
                     </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="ag-menu-item"
-                      disabled={acpConnecting}
-                      onClick={() => {
-                        setAcpMenuOpen(false);
-                        onConnectDefault();
-                      }}
-                    >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <Plug size={12} /> 连接 {activeAgentLabel}
-                      </span>
-                    </button>
-                  )}
-                </div>
+                  </div>
+                )}
+              </div>
+
+              {selectedItem && (
+                <button
+                  type="button"
+                  className={`mg-context-pill ${includeContext ? 'is-active' : ''}`}
+                  onClick={() => setIncludeContext((v) => !v)}
+                  title="点击切换是否在提问时自动附带当前标的实时行情与持仓摘要"
+                >
+                  <Paperclip size={11} />
+                  <span>{includeContext ? selectedItem.name : `未引用`}</span>
+                </button>
               )}
             </div>
 
-            {/* Right: History, New Session, Send/Stop */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <div className="mg-composer-right">
               <button
                 type="button"
-                className={`ag-tool-icon ${showHistory ? 'is-active' : ''}`}
-                onClick={() => setShowHistory((h) => !h)}
-                title={`历史记录 (${savedInsights.length})`}
+                className="mg-composer-tool-btn"
+                onClick={onNewSession}
+                disabled={providerStatus.busy}
+                title="新对话"
               >
-                <History size={13} />
-                {savedInsights.length > 0 && (
-                  <span className="num" style={{ fontSize: 10.5 }}>
-                    {savedInsights.length}
-                  </span>
-                )}
+                <SquarePen size={13.5} />
               </button>
-
               <button
                 type="button"
-                className="ag-tool-icon"
-                disabled={acpStatus.busy}
-                onClick={() => {
-                  setShowHistory(false);
-                  onNewSession();
-                }}
-                title="开启新会话"
+                className={`mg-composer-tool-btn ${showHistory ? 'is-active' : ''}`}
+                onClick={() => setShowHistory((v) => !v)}
+                title="历史对话"
               >
-                <SquarePen size={13} />
+                <History size={13.5} />
               </button>
 
-              {acpStatus.busy ? (
+              {providerStatus.busy ? (
                 <button
                   type="button"
-                  className="ag-send-btn is-stop"
+                  className="mg-send-btn is-stop"
                   onClick={onCancelPrompt}
                   title="停止生成"
                 >
@@ -600,12 +539,12 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
               ) : (
                 <button
                   type="button"
-                  className="ag-send-btn"
+                  className="mg-send-btn"
                   disabled={!input.trim()}
-                  onClick={handleSend}
+                  onClick={handleSubmit}
                   title="发送 (Enter)"
                 >
-                  <ArrowUp size={14} strokeWidth={2.4} />
+                  <ArrowUp size={15} />
                 </button>
               )}
             </div>

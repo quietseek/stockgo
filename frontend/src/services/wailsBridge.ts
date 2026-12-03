@@ -1,21 +1,21 @@
 import { Events } from '@wailsio/runtime';
 import * as PortfolioBinding from '../../bindings/stockgo/internal/store/portfolioservice';
-import * as ACPBinding from '../../bindings/stockgo/internal/acpclient/acpservice';
+import * as ProviderBinding from '../../bindings/stockgo/internal/provider/providerservice';
 import * as WindowBinding from '../../bindings/stockgo/internal/window/windowservice';
 import * as ProxyBinding from '../../bindings/stockgo/internal/proxy/proxyservice';
+import * as AppUpdateBinding from '../../bindings/stockgo/internal/appupdate/service';
+import pkg from '../../package.json';
 import type {
-  ACPConfig as GoACPConfig,
   AppSettings as GoAppSettings,
   BatchImportPayload as GoBatchImportPayload,
   InsightRecord as GoInsightRecord,
+  ProviderProfile as GoProviderProfile,
   Transaction as GoTransaction,
   WatchlistItem as GoWatchlistItem,
 } from '../../bindings/stockgo/internal/model/models';
 
 import type {
-  ACPConfig,
-  ACPEvent,
-  ACPStatus,
+  AppInfo,
   AppSettings,
   AppState,
   BatchImportPayload,
@@ -23,13 +23,18 @@ import type {
   FxRates,
   ImageImportResult,
   InsightRecord,
-  InspectorOpenPayload,
+  InstallResult,
+  ProviderEvent,
+  ProviderProfile,
+  ProviderStatus,
   Transaction,
+  UpdateCheck,
+  UpdateProgress,
   WatchlistItem,
   WindowState,
 } from '../types/domain';
 
-const FALLBACK_KEY = 'stockgo_browser_preview_state_v1';
+const FALLBACK_KEY = 'stockgo_browser_preview_state_v2';
 
 export function isWailsRuntime(): boolean {
   if (typeof window === 'undefined') return false;
@@ -46,6 +51,17 @@ export function isWailsRuntime(): boolean {
   );
 }
 
+export function isMobilePlatform(): boolean {
+  if (typeof window === 'undefined') return false;
+  const w = window as unknown as { _wails?: { environment?: { OS?: string } } };
+  const os = (w._wails?.environment?.OS || '').toLowerCase();
+  if (os === 'ios' || os === 'android') return true;
+  if (typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
+    return true;
+  }
+  return false;
+}
+
 function getFallbackState(): AppState {
   try {
     const raw = localStorage.getItem(FALLBACK_KEY);
@@ -54,8 +70,24 @@ function getFallbackState(): AppState {
     // ignore storage errors
   }
   const now = new Date().toISOString();
+  const defaultACP: ProviderProfile = {
+    id: 'acp-default',
+    name: 'OpenCode ACP',
+    kind: 'acp',
+    agentPreset: 'opencode',
+    command: 'opencode',
+    args: ['acp'],
+    workDir: '',
+    env: {},
+    attachStockMcp: true,
+    stockMcpCommand: '',
+    stockMcpArgs: [],
+    autoApproveReadTools: true,
+    supportsVision: true,
+    enableMarketTools: true,
+  };
   return {
-    version: 1,
+    version: 3,
     watchlist: [
       { symbol: 'sh600519', code: '600519', name: '贵州茅台', market: 'CN', assetType: 'stock', currency: 'CNY', group: '核心白马', note: '', order: 0, addedAt: now },
       { symbol: 'sz300750', code: '300750', name: '宁德时代', market: 'CN', assetType: 'stock', currency: 'CNY', group: '科技成长', note: '', order: 1, addedAt: now },
@@ -91,6 +123,9 @@ function getFallbackState(): AppState {
         stockMcpArgs: [],
         autoApproveReadTools: true,
       },
+      providers: [defaultACP],
+      activeProviderId: defaultACP.id,
+      visionProviderId: '',
     },
     insights: [],
   };
@@ -261,19 +296,46 @@ export const backend = {
     return res as unknown as AppState;
   },
 
-  // --- Window controls ---
+  // --- Window controls (single-window adaptive desktop) ---
   async getWindowState(): Promise<WindowState> {
-    if (!isWailsRuntime()) return { miniMode: false, alwaysOnTop: false, maximised: false };
+    if (!isWailsRuntime()) {
+      return { miniMode: false, alwaysOnTop: false, maximised: false, expanded: false, sidebarCollapsed: false };
+    }
     return (await WindowBinding.GetWindowState()) as unknown as WindowState;
   },
 
+  async setExpanded(expanded: boolean, sidebarCollapsed = false): Promise<WindowState> {
+    if (!isWailsRuntime()) {
+      return { miniMode: false, alwaysOnTop: false, maximised: false, expanded, sidebarCollapsed: expanded && sidebarCollapsed };
+    }
+    return (await WindowBinding.SetExpanded(expanded, sidebarCollapsed)) as unknown as WindowState;
+  },
+
+  async syncExpanded(expanded: boolean): Promise<WindowState> {
+    if (!isWailsRuntime()) {
+      return { miniMode: false, alwaysOnTop: false, maximised: false, expanded, sidebarCollapsed: false };
+    }
+    return (await WindowBinding.SyncExpanded(expanded)) as unknown as WindowState;
+  },
+
+  async setSidebarCollapsed(collapsed: boolean): Promise<WindowState> {
+    if (!isWailsRuntime()) {
+      return { miniMode: false, alwaysOnTop: false, maximised: false, expanded: true, sidebarCollapsed: collapsed };
+    }
+    return (await WindowBinding.SetSidebarCollapsed(collapsed)) as unknown as WindowState;
+  },
+
   async setMiniMode(enabled: boolean): Promise<WindowState> {
-    if (!isWailsRuntime()) return { miniMode: enabled, alwaysOnTop: enabled, maximised: false };
+    if (!isWailsRuntime()) {
+      return { miniMode: enabled, alwaysOnTop: enabled, maximised: false, expanded: false, sidebarCollapsed: false };
+    }
     return (await WindowBinding.SetMiniMode(enabled)) as unknown as WindowState;
   },
 
   async setAlwaysOnTop(pin: boolean): Promise<WindowState> {
-    if (!isWailsRuntime()) return { miniMode: false, alwaysOnTop: pin, maximised: false };
+    if (!isWailsRuntime()) {
+      return { miniMode: false, alwaysOnTop: pin, maximised: false, expanded: false, sidebarCollapsed: false };
+    }
     return (await WindowBinding.SetAlwaysOnTop(pin)) as unknown as WindowState;
   },
 
@@ -283,7 +345,9 @@ export const backend = {
   },
 
   async toggleMaximiseWindow(): Promise<WindowState> {
-    if (!isWailsRuntime()) return { miniMode: false, alwaysOnTop: false, maximised: false };
+    if (!isWailsRuntime()) {
+      return { miniMode: false, alwaysOnTop: false, maximised: false, expanded: false, sidebarCollapsed: false };
+    }
     return (await WindowBinding.ToggleMaximise()) as unknown as WindowState;
   },
 
@@ -295,55 +359,10 @@ export const backend = {
     await WindowBinding.Close();
   },
 
-  async openInspector(
-    symbol: string,
-    tab: 'detail' | 'ai' = 'detail',
-    autoAction: '' | 'diagnose' | 'portfolio' | 'market' = ''
-  ): Promise<InspectorOpenPayload> {
-    if (!isWailsRuntime()) {
-      return { symbol, tab, autoAction, requestId: crypto.randomUUID() };
-    }
-    return (await WindowBinding.OpenInspector(symbol, tab, autoAction)) as unknown as InspectorOpenPayload;
-  },
-
-  async getInspectorContext(): Promise<InspectorOpenPayload> {
-    if (!isWailsRuntime()) {
-      return { symbol: '', tab: 'detail', autoAction: '', requestId: '' };
-    }
-    return (await WindowBinding.GetInspectorContext()) as unknown as InspectorOpenPayload;
-  },
-
-  async closeInspector(): Promise<void> {
-    if (!isWailsRuntime()) return;
-    await WindowBinding.CloseInspector();
-  },
-
-  async minimiseInspector(): Promise<void> {
-    if (!isWailsRuntime()) return;
-    await WindowBinding.MinimiseInspector();
-  },
-
-  async toggleMaximiseInspector(): Promise<void> {
-    if (!isWailsRuntime()) return;
-    await WindowBinding.ToggleMaximiseInspector();
-  },
-
-  async setInspectorAlwaysOnTop(pin: boolean): Promise<boolean> {
-    if (!isWailsRuntime()) return pin;
-    return WindowBinding.SetInspectorAlwaysOnTop(pin);
-  },
-
   onStateUpdated(handler: (state: AppState) => void): () => void {
     if (!isWailsRuntime()) return () => {};
     return Events.On('state:updated', (ev: { data?: unknown }) => {
       if (ev && ev.data) handler(ev.data as AppState);
-    });
-  },
-
-  onInspectorOpen(handler: (payload: InspectorOpenPayload) => void): () => void {
-    if (!isWailsRuntime()) return () => {};
-    return Events.On('inspector:open', (ev: { data?: unknown }) => {
-      if (ev && ev.data) handler(ev.data as InspectorOpenPayload);
     });
   },
 
@@ -355,12 +374,12 @@ export const backend = {
     return (await ProxyBinding.FetchFXRates()) as unknown as FxRates;
   },
 
-  // --- ACP Client ---
-  async detectACPEnvironment(): Promise<DetectedEnvironment> {
+  // --- Unified Provider (Local ACP + Cloud HTTP API) ---
+  async detectEnvironment(): Promise<DetectedEnvironment> {
     if (!isWailsRuntime()) {
       return {
         agents: [
-          { id: 'opencode', name: 'OpenCode (ACP)', command: 'opencode', args: ['acp'], path: '', available: false, description: '请在 Wails 桌面应用中连接本地 ACP Agent' },
+          { id: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], path: '', available: false, description: 'OpenCode 原生 ACP 模式' },
         ],
         stockMcpAvailable: false,
         stockMcpCommand: 'npx',
@@ -368,74 +387,130 @@ export const backend = {
         defaultWorkDir: '',
       };
     }
-    return (await ACPBinding.DetectEnvironment()) as unknown as DetectedEnvironment;
+    return (await ProviderBinding.DetectEnvironment()) as unknown as DetectedEnvironment;
   },
 
-  async getACPStatus(): Promise<ACPStatus> {
+  async getProviderStatus(): Promise<ProviderStatus> {
     if (!isWailsRuntime()) {
-      return { connected: false, busy: false, agentName: '', agentVersion: '', command: '', sessionId: '', mcpAttached: false, lastError: '' };
+      return { providerId: '', providerName: '', kind: 'openai', connected: false, busy: false, model: '', sessionId: '', toolsEnabled: false, lastError: '' };
     }
-    return (await ACPBinding.GetStatus()) as unknown as ACPStatus;
+    return (await ProviderBinding.GetStatus()) as unknown as ProviderStatus;
   },
 
-  async connectACP(cfg: ACPConfig): Promise<ACPStatus> {
+  async selectProvider(profile: ProviderProfile): Promise<ProviderStatus> {
     if (!isWailsRuntime()) {
-      throw new Error('ACP 协议需要通过 Wails 桌面后端启动本地 Agent 进程');
+      throw new Error('请在桌面或移动端应用内连接 Provider');
     }
-    return (await ACPBinding.Connect(cfg as unknown as GoACPConfig)) as unknown as ACPStatus;
+    return (await ProviderBinding.SelectProvider(profile as unknown as GoProviderProfile)) as unknown as ProviderStatus;
   },
 
-  async disconnectACP(): Promise<void> {
+  async disconnectProvider(): Promise<void> {
     if (!isWailsRuntime()) return;
-    await ACPBinding.Disconnect();
+    await ProviderBinding.Disconnect();
   },
 
-  async newACPSession(): Promise<ACPStatus> {
+  async newProviderSession(): Promise<ProviderStatus> {
     if (!isWailsRuntime()) {
-      throw new Error('ACP 尚未连接');
+      return { providerId: '', providerName: '', kind: 'openai', connected: false, busy: false, model: '', sessionId: '', toolsEnabled: false, lastError: '' };
     }
-    return (await ACPBinding.NewSession()) as unknown as ACPStatus;
+    return (await ProviderBinding.NewSession()) as unknown as ProviderStatus;
   },
 
-  async sendACPPrompt(prompt: string): Promise<void> {
+  async sendProviderPrompt(profile: ProviderProfile, prompt: string, systemContext = ''): Promise<void> {
     if (!isWailsRuntime()) {
-      throw new Error('ACP 协议需要通过 Wails 桌面后端发送消息');
+      throw new Error('请在桌面或移动端应用内发送 AI 洞察请求');
     }
-    await ACPBinding.SendPrompt(prompt);
+    await ProviderBinding.SendPrompt(profile as unknown as GoProviderProfile, prompt, systemContext);
   },
 
-  async cancelACPPrompt(): Promise<void> {
+  async cancelProviderPrompt(): Promise<void> {
     if (!isWailsRuntime()) return;
-    await ACPBinding.CancelPrompt();
+    await ProviderBinding.CancelPrompt();
   },
 
-  async respondACPPermission(permissionId: string, optionId: string, cancelled: boolean): Promise<void> {
+  async respondProviderPermission(permissionId: string, optionId: string, cancelled: boolean): Promise<void> {
     if (!isWailsRuntime()) return;
-    await ACPBinding.RespondPermission(permissionId, optionId, cancelled);
+    await ProviderBinding.RespondPermission(permissionId, optionId, cancelled);
+  },
+
+  async testProvider(profile: ProviderProfile): Promise<string> {
+    if (!isWailsRuntime()) {
+      throw new Error('请在应用内测试 Provider 连接');
+    }
+    return ProviderBinding.TestProvider(profile as unknown as GoProviderProfile);
   },
 
   async extractPortfolioFromImage(
-    cfg: ACPConfig,
+    profile: ProviderProfile,
     imageBase64: string,
     mimeType: string,
     modeHint: string
   ): Promise<ImageImportResult> {
     if (!isWailsRuntime()) {
-      throw new Error('图片 AI 识别需要在桌面应用中调用本地 ACP Agent');
+      throw new Error('图片 AI 识别需要在应用中调用已配置的 Provider');
     }
-    return (await ACPBinding.ExtractPortfolioFromImage(
-      cfg as unknown as GoACPConfig,
+    return (await ProviderBinding.ExtractPortfolioFromImage(
+      profile as unknown as GoProviderProfile,
       imageBase64,
       mimeType,
       modeHint
     )) as unknown as ImageImportResult;
   },
 
-  onACPEvent(handler: (evt: ACPEvent) => void): () => void {
+  onProviderEvent(handler: (evt: ProviderEvent) => void): () => void {
     if (!isWailsRuntime()) return () => {};
-    return Events.On('acp:event', (ev: { data?: unknown }) => {
+    return Events.On('provider:event', (ev: { data?: unknown }) => {
       if (ev && ev.data) {
-        handler(ev.data as ACPEvent);
+        handler(ev.data as ProviderEvent);
+      }
+    });
+  },
+
+  // --- App Info, External Links & Online Update ---
+  async getAppInfo(): Promise<AppInfo> {
+    if (!isWailsRuntime()) {
+      return {
+        name: 'StockGo',
+        version: pkg.version,
+        wails: 'v3',
+        go: '1.26',
+        platform: 'web',
+        arch: 'preview',
+        homepage: 'https://github.com/quietseek/stockgo',
+        releasesUrl: 'https://github.com/quietseek/stockgo/releases',
+        installKind: '',
+      };
+    }
+    return (await AppUpdateBinding.GetAppInfo()) as unknown as AppInfo;
+  },
+
+  async checkUpdate(manual = true, customUrl = ''): Promise<UpdateCheck> {
+    if (!isWailsRuntime()) {
+      return { ok: true, current: pkg.version, latest: pkg.version, hasUpdate: false, installable: false };
+    }
+    return (await AppUpdateBinding.CheckUpdate(manual, customUrl)) as unknown as UpdateCheck;
+  },
+
+  async installUpdate(customUrl = ''): Promise<InstallResult> {
+    if (!isWailsRuntime()) {
+      return { ok: false, error: '浏览器预览模式不支持应用内自动更新' };
+    }
+    return (await AppUpdateBinding.InstallUpdate(customUrl)) as unknown as InstallResult;
+  },
+
+  async openExternal(url: string): Promise<void> {
+    if (!isWailsRuntime()) {
+      window.open(url, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    await AppUpdateBinding.OpenExternal(url);
+  },
+
+  onUpdateProgress(handler: (p: UpdateProgress) => void): () => void {
+    if (!isWailsRuntime()) return () => {};
+    return Events.On('update:progress', (ev: { data?: unknown }) => {
+      if (ev && ev.data) {
+        handler(ev.data as UpdateProgress);
       }
     });
   },

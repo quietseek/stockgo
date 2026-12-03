@@ -1,14 +1,152 @@
-import React, { useMemo, useState } from 'react';
-import type { KlinePoint, TimelinePoint } from '../types/domain';
-import { formatPercent, formatPrice } from '../utils/format';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BaselineSeries,
+  CandlestickSeries,
+  ColorType,
+  CrosshairMode,
+  HistogramSeries,
+  LineSeries,
+  LineStyle,
+  createChart,
+  createSeriesMarkers,
+  type IChartApi,
+  type SeriesMarker,
+  type Time,
+  type UTCTimestamp,
+} from 'lightweight-charts';
+import { RotateCcw } from 'lucide-react';
+import type { ChartMode, KlinePoint, TimelinePoint, Transaction } from '../types/domain';
+import { formatCompactNumber, formatPercent, formatPrice, trendClass } from '../utils/format';
+
+export type MainOverlayMode = 'ma' | 'boll' | 'none';
+export type SubIndicatorMode = 'none' | 'macd' | 'kdj' | 'rsi';
 
 interface StockChartProps {
-  mode: 'timeline' | 'daily' | 'weekly' | 'monthly';
+  mode: ChartMode;
   timeline: TimelinePoint[];
   kline: KlinePoint[];
   prevClose?: number;
+  costPrice?: number;
+  transactions?: Transaction[];
   assetType?: string;
   loading: boolean;
+  overlay?: MainOverlayMode;
+  showVolume?: boolean;
+  showCostLine?: boolean;
+  showTradeMarkers?: boolean;
+  subIndicator?: SubIndicatorMode;
+  height?: number;
+}
+
+interface HoverTelemetry {
+  label: string;
+  price?: number;
+  avgPrice?: number | null;
+  open?: number;
+  high?: number;
+  low?: number;
+  close?: number;
+  changePct?: number | null;
+  turnoverRate?: number | null;
+  volume?: number;
+  ma5?: number | null;
+  ma10?: number | null;
+  ma20?: number | null;
+  ma60?: number | null;
+  bollUpper?: number | null;
+  bollMid?: number | null;
+  bollLower?: number | null;
+  dif?: number | null;
+  dea?: number | null;
+  macdBar?: number | null;
+  kdjK?: number | null;
+  kdjD?: number | null;
+  kdjJ?: number | null;
+  rsi6?: number | null;
+  rsi12?: number | null;
+  rsi24?: number | null;
+}
+
+function readThemePalette() {
+  const cs = getComputedStyle(document.documentElement);
+  const theme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+  const get = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
+  return {
+    theme,
+    bg: 'transparent',
+    text: get('--text-muted', theme === 'dark' ? '#7c7f86' : '#888888'),
+    border: get('--border-subtle', theme === 'dark' ? '#2b2d32' : '#eeeeee'),
+    grid: theme === 'dark' ? 'rgba(255, 255, 255, 0.04)' : 'rgba(15, 23, 42, 0.05)',
+    crosshair: theme === 'dark' ? 'rgba(255, 255, 255, 0.26)' : 'rgba(15, 23, 42, 0.25)',
+    labelBg: theme === 'dark' ? '#2a2c31' : '#e8eaef',
+    up: get('--up', '#ef4b52'),
+    down: get('--down', '#16b873'),
+  };
+}
+
+function withAlpha(hexOrRgb: string, alpha: number): string {
+  const s = hexOrRgb.trim();
+  if (s.startsWith('#') && (s.length === 7 || s.length === 4)) {
+    const full =
+      s.length === 4
+        ? `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`
+        : s;
+    const r = parseInt(full.slice(1, 3), 16);
+    const g = parseInt(full.slice(3, 5), 16);
+    const b = parseInt(full.slice(5, 7), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  return s;
+}
+
+/** Converts HH:MM (or YYYY-MM-DD HH:MM) to strictly ascending UTC seconds for intraday axis. */
+function parseTimelineTimestamp(raw: string, index: number): UTCTimestamp {
+  const clean = raw.trim();
+  const timePart = clean.includes(' ') ? clean.split(' ').pop() || clean : clean;
+  const m = timePart.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (m) {
+    const hh = Number(m[1]);
+    const mm = Number(m[2]);
+    const ss = m[3] ? Number(m[3]) : 0;
+    return (Date.UTC(2026, 0, 2, hh, mm, ss) / 1000) as UTCTimestamp;
+  }
+  const parsed = Date.parse(clean);
+  if (Number.isFinite(parsed)) {
+    return Math.floor(parsed / 1000) as UTCTimestamp;
+  }
+  return (Date.UTC(2026, 0, 2, 9, 30, 0) / 1000 + index * 60) as UTCTimestamp;
+}
+
+/** Converts YYYY-MM-DD HH:MM (market wall-clock) to UTC seconds so axis renders exact local market time. */
+function parseMinuteTimestamp(raw: string): UTCTimestamp | null {
+  const m = raw.trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  if (m) {
+    const ms = Date.UTC(
+      Number(m[1]),
+      Number(m[2]) - 1,
+      Number(m[3]),
+      Number(m[4]),
+      Number(m[5]),
+      m[6] ? Number(m[6]) : 0
+    );
+    return Math.floor(ms / 1000) as UTCTimestamp;
+  }
+  const parsed = Date.parse(raw);
+  if (Number.isFinite(parsed)) {
+    return Math.floor(parsed / 1000) as UTCTimestamp;
+  }
+  return null;
+}
+
+/** Converts YYYY-MM-DD (or YYYYMMDD) to YYYY-MM-DD business day string for lightweight-charts. */
+function normalizeBusinessDay(raw: string): string | null {
+  const s = raw.trim().slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length >= 8) {
+    return `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}`;
+  }
+  return null;
 }
 
 export const StockChart: React.FC<StockChartProps> = ({
@@ -16,274 +154,872 @@ export const StockChart: React.FC<StockChartProps> = ({
   timeline,
   kline,
   prevClose,
+  costPrice,
+  transactions = [],
   assetType,
   loading,
+  overlay = 'ma',
+  showVolume = true,
+  showCostLine = true,
+  showTradeMarkers = true,
+  subIndicator = 'macd',
+  height = 330,
 }) => {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-
-  const width = 372;
-  const height = 186;
-  const priceHeight = 132;
-  const volTop = 144;
-  const volHeight = 32;
-  const padX = 6;
-  const padTop = 10;
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+  const [hoverInfo, setHoverInfo] = useState<HoverTelemetry | null>(null);
+  const [themeRevision, setThemeRevision] = useState(0);
 
   const isTimeline = mode === 'timeline';
+  const isMinuteKline = mode === '5m' || mode === '15m' || mode === '60m';
 
-  const chartData = useMemo(() => {
-    if (isTimeline) {
-      if (timeline.length < 2) return null;
-      const prices = timeline.map((p) => p.price);
-      const ref = prevClose && prevClose > 0 ? prevClose : prices[0];
-      const maxDev = Math.max(
-        ...prices.map((p) => Math.abs(p - ref)),
-        ref * 0.004
-      );
-      const minP = ref - maxDev * 1.15;
-      const maxP = ref + maxDev * 1.15;
-      const maxVol = Math.max(...timeline.map((p) => p.volume || 0), 1);
-      return { minP, maxP, ref, maxVol, count: timeline.length };
-    } else {
-      if (kline.length < 2) return null;
-      const highs = kline.flatMap((k) => [k.high, k.ma5 ?? k.high, k.ma10 ?? k.high, k.ma20 ?? k.high]);
-      const lows = kline.flatMap((k) => [k.low, k.ma5 ?? k.low, k.ma10 ?? k.low, k.ma20 ?? k.low]);
-      const minP = Math.min(...lows) * 0.992;
-      const maxP = Math.max(...highs) * 1.008;
-      const maxVol = Math.max(...kline.map((k) => k.volume || 0), 1);
-      return { minP, maxP, ref: kline[0].open, maxVol, count: kline.length };
-    }
-  }, [isTimeline, timeline, kline, prevClose]);
-
-  if (loading && !chartData) {
-    return (
-      <div className="empty-state" style={{ height }}>
-        <span>加载中...</span>
-      </div>
-    );
-  }
-
-  if (!chartData) {
-    return (
-      <div className="empty-state" style={{ height }}>
-        <span>暂无数据</span>
-      </div>
-    );
-  }
-
-  const { minP, maxP, ref, maxVol, count } = chartData;
-  const rangeP = maxP - minP || 1;
-  const xFor = (i: number) =>
-    padX + (count > 1 ? (i / (count - 1)) * (width - padX * 2) : 0);
-  const yFor = (p: number) =>
-    padTop + (1 - (p - minP) / rangeP) * (priceHeight - padTop);
-
-  const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const relX = ((e.clientX - rect.left) / rect.width) * width;
-    const idx = Math.round(((relX - padX) / (width - padX * 2)) * (count - 1));
-    setHoverIdx(Math.max(0, Math.min(count - 1, idx)));
-  };
-
-  const activeTimeline = isTimeline && hoverIdx !== null ? timeline[hoverIdx] : null;
-  const activeBar = !isTimeline && hoverIdx !== null ? kline[hoverIdx] : kline[kline.length - 1];
-
-  const buildLinePath = (vals: Array<number | null | undefined>) => {
-    let d = '';
-    vals.forEach((v, i) => {
-      if (v === null || v === undefined || !Number.isFinite(v)) return;
-      const cmd = d === '' ? 'M' : 'L';
-      d += `${cmd}${xFor(i).toFixed(1)},${yFor(v).toFixed(1)} `;
+  // Observe dark/light theme and CN/US color-scheme attribute toggles on <html>.
+  useEffect(() => {
+    const obs = new MutationObserver(() => setThemeRevision((v) => v + 1));
+    obs.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'data-color-scheme'],
     });
-    return d;
-  };
+    return () => obs.disconnect();
+  }, []);
+
+  // Deduplicated, strictly ascending prepared datasets
+  const preparedTimeline = useMemo(() => {
+    const map = new Map<number, TimelinePoint>();
+    timeline.forEach((pt, idx) => {
+      if (!Number.isFinite(pt.price) || pt.price <= 0) return;
+      const ts = parseTimelineTimestamp(pt.time, idx);
+      map.set(Number(ts), pt);
+    });
+    return Array.from(map.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([ts, pt]) => ({ ts: ts as UTCTimestamp, pt }));
+  }, [timeline]);
+
+  const preparedKline = useMemo(() => {
+    if (isMinuteKline) {
+      const map = new Map<number, KlinePoint>();
+      for (const bar of kline) {
+        if (!Number.isFinite(bar.close)) continue;
+        const ts = parseMinuteTimestamp(bar.date);
+        if (ts == null) continue;
+        map.set(Number(ts), bar);
+      }
+      return Array.from(map.entries())
+        .sort((a, b) => a[0] - b[0])
+        .map(([ts, bar]) => ({ time: ts as Time, key: String(ts), bar }));
+    }
+
+    const map = new Map<string, KlinePoint>();
+    for (const bar of kline) {
+      const day = normalizeBusinessDay(bar.date);
+      if (!day || !Number.isFinite(bar.close)) continue;
+      map.set(day, bar);
+    }
+    return Array.from(map.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([day, bar]) => ({ time: day as Time, key: day, bar }));
+  }, [kline, isMinuteKline]);
+
+  const hasData = isTimeline ? preparedTimeline.length >= 2 : preparedKline.length >= 2;
+  const hasSubPane = !isTimeline && subIndicator !== 'none';
+  const effectiveHeight = hasSubPane ? height + 114 : height;
+
+  // Default telemetry (latest point when not hovering)
+  const defaultTelemetry = useMemo<HoverTelemetry | null>(() => {
+    if (isTimeline) {
+      const last = preparedTimeline[preparedTimeline.length - 1]?.pt;
+      if (!last) return null;
+      const ref = prevClose && prevClose > 0 ? prevClose : preparedTimeline[0].pt.price;
+      const pct = ref > 0 ? ((last.price - ref) / ref) * 100 : 0;
+      return {
+        label: last.time,
+        price: last.price,
+        avgPrice: last.avgPrice,
+        changePct: pct,
+        volume: last.volume,
+      };
+    }
+    const last = preparedKline[preparedKline.length - 1]?.bar;
+    if (!last) return null;
+    return {
+      label: last.date,
+      open: last.open,
+      high: last.high,
+      low: last.low,
+      close: last.close,
+      changePct:
+        last.changePercent ?? (last.open > 0 ? ((last.close - last.open) / last.open) * 100 : 0),
+      turnoverRate: last.turnoverRate,
+      volume: last.volume,
+      ma5: last.ma5,
+      ma10: last.ma10,
+      ma20: last.ma20,
+      ma60: last.ma60,
+      bollUpper: last.bollUpper,
+      bollMid: last.bollMid,
+      bollLower: last.bollLower,
+      dif: last.macdDif,
+      dea: last.macdDea,
+      macdBar: last.macdBar,
+      kdjK: last.kdjK,
+      kdjD: last.kdjD,
+      kdjJ: last.kdjJ,
+      rsi6: last.rsi6,
+      rsi12: last.rsi12,
+      rsi24: last.rsi24,
+    };
+  }, [isTimeline, preparedTimeline, preparedKline, prevClose]);
+
+  useEffect(() => {
+    setHoverInfo(null);
+    const el = containerRef.current;
+    if (!el || !hasData) return;
+
+    const palette = readThemePalette();
+    const chart = createChart(el, {
+      autoSize: true,
+      layout: {
+        background: { type: ColorType.Solid, color: palette.bg },
+        textColor: palette.text,
+        fontFamily: 'JetBrains Mono, SF Mono, Consolas, ui-monospace, monospace',
+        fontSize: 11,
+        attributionLogo: false,
+      },
+      grid: {
+        vertLines: { color: palette.grid },
+        horzLines: { color: palette.grid },
+      },
+      crosshair: {
+        mode: CrosshairMode.Normal,
+        vertLine: {
+          color: palette.crosshair,
+          width: 1,
+          style: LineStyle.Dashed,
+          labelBackgroundColor: palette.labelBg,
+        },
+        horzLine: {
+          color: palette.crosshair,
+          width: 1,
+          style: LineStyle.Dashed,
+          labelBackgroundColor: palette.labelBg,
+        },
+      },
+      rightPriceScale: {
+        borderColor: palette.border,
+        scaleMargins: {
+          top: 0.08,
+          bottom: showVolume ? 0.22 : 0.08,
+        },
+      },
+      timeScale: {
+        borderColor: palette.border,
+        timeVisible: isTimeline || isMinuteKline,
+        secondsVisible: false,
+        rightOffset: isTimeline ? 0 : 2,
+        fixLeftEdge: true,
+        fixRightEdge: true,
+        barSpacing: isTimeline ? 3.5 : 8.5,
+        minBarSpacing: 1.5,
+      },
+      handleScroll: {
+        mouseWheel: true,
+        pressedMouseMove: true,
+        horzTouchDrag: true,
+        vertTouchDrag: false,
+      },
+      handleScale: {
+        axisPressedMouseMove: true,
+        mouseWheel: true,
+        pinch: true,
+      },
+    });
+    chartRef.current = chart;
+
+    const precision = assetType === 'fund' || assetType === 'etf' ? 3 : 2;
+    const minMove = precision === 3 ? 0.001 : 0.01;
+
+    if (isTimeline) {
+      const refPrice =
+        prevClose && prevClose > 0 ? prevClose : preparedTimeline[0]?.pt.price || 0;
+
+      const baseSeries = chart.addSeries(BaselineSeries, {
+        baseValue: { type: 'price', price: refPrice },
+        topLineColor: palette.up,
+        topFillColor1: withAlpha(palette.up, 0.22),
+        topFillColor2: withAlpha(palette.up, 0.02),
+        bottomLineColor: palette.down,
+        bottomFillColor1: withAlpha(palette.down, 0.02),
+        bottomFillColor2: withAlpha(palette.down, 0.22),
+        lineWidth: 2,
+        priceFormat: { type: 'price', precision, minMove },
+      });
+
+      baseSeries.setData(
+        preparedTimeline.map(({ ts, pt }) => ({
+          time: ts,
+          value: pt.price,
+        }))
+      );
+
+      if (refPrice > 0) {
+        baseSeries.createPriceLine({
+          price: refPrice,
+          color: palette.text,
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: '昨收',
+        });
+      }
+
+      if (showCostLine && costPrice && costPrice > 0) {
+        baseSeries.createPriceLine({
+          price: costPrice,
+          color: '#f59e0b',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          axisLabelVisible: true,
+          title: '成本',
+        });
+      }
+
+      // Intraday average price line
+      const avgData = preparedTimeline
+        .filter(({ pt }) => pt.avgPrice != null && Number.isFinite(pt.avgPrice) && pt.avgPrice > 0)
+        .map(({ ts, pt }) => ({ time: ts, value: pt.avgPrice as number }));
+      if (avgData.length >= 2) {
+        const avgSeries = chart.addSeries(LineSeries, {
+          color: '#f59e0b',
+          lineWidth: 1,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          crosshairMarkerVisible: false,
+        });
+        avgSeries.setData(avgData);
+      }
+
+      if (showVolume) {
+        const volSeries = chart.addSeries(HistogramSeries, {
+          priceFormat: { type: 'volume' },
+          priceScaleId: 'vol',
+          lastValueVisible: false,
+          priceLineVisible: false,
+        });
+        chart.priceScale('vol').applyOptions({
+          scaleMargins: { top: 0.82, bottom: 0 },
+          visible: false,
+        });
+        volSeries.setData(
+          preparedTimeline.map(({ ts, pt }, idx) => {
+            const prevP = idx > 0 ? preparedTimeline[idx - 1].pt.price : refPrice;
+            const isUp = pt.price >= prevP;
+            return {
+              time: ts,
+              value: Math.max(0, pt.volume || 0),
+              color: withAlpha(isUp ? palette.up : palette.down, 0.38),
+            };
+          })
+        );
+      }
+
+      const byTs = new Map<number, TimelinePoint>(
+        preparedTimeline.map(({ ts, pt }) => [Number(ts), pt])
+      );
+      chart.subscribeCrosshairMove((param) => {
+        if (!param.time) {
+          setHoverInfo(null);
+          return;
+        }
+        const pt = byTs.get(Number(param.time));
+        if (!pt) return;
+        const pct = refPrice > 0 ? ((pt.price - refPrice) / refPrice) * 100 : 0;
+        setHoverInfo({
+          label: pt.time,
+          price: pt.price,
+          avgPrice: pt.avgPrice,
+          changePct: pct,
+          volume: pt.volume,
+        });
+      });
+    } else {
+      // K-line Candlestick Series
+      const candleSeries = chart.addSeries(CandlestickSeries, {
+        upColor: palette.up,
+        downColor: palette.down,
+        borderUpColor: palette.up,
+        borderDownColor: palette.down,
+        wickUpColor: palette.up,
+        wickDownColor: palette.down,
+        priceFormat: { type: 'price', precision, minMove },
+      });
+
+      candleSeries.setData(
+        preparedKline.map(({ time, bar }) => ({
+          time,
+          open: bar.open,
+          high: bar.high,
+          low: bar.low,
+          close: bar.close,
+        }))
+      );
+
+      // User holding average cost line
+      if (showCostLine && costPrice && costPrice > 0) {
+        candleSeries.createPriceLine({
+          price: costPrice,
+          color: '#f59e0b',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: '持仓成本',
+        });
+      }
+
+      // User Buy/Sell trade markers on daily/weekly/monthly candlesticks
+      if (showTradeMarkers && !isMinuteKline && transactions.length > 0 && preparedKline.length > 0) {
+        const barDays = preparedKline.map((k) => k.key);
+        const markers: SeriesMarker<Time>[] = [];
+        for (const tx of transactions) {
+          if (tx.type !== 'buy' && tx.type !== 'sell') continue;
+          const txDay = normalizeBusinessDay(tx.executedAt);
+          if (!txDay) continue;
+          // Match exact bar date or first trading bar on/after txDay within chart range
+          if (txDay < barDays[0] || txDay > barDays[barDays.length - 1]) continue;
+          const matchedDay = barDays.find((d) => d >= txDay);
+          if (!matchedDay) continue;
+          markers.push({
+            time: matchedDay as Time,
+            position: tx.type === 'buy' ? 'belowBar' : 'aboveBar',
+            color: tx.type === 'buy' ? palette.up : palette.down,
+            shape: tx.type === 'buy' ? 'arrowUp' : 'arrowDown',
+            text: tx.type === 'buy' ? 'B' : 'S',
+          });
+        }
+        if (markers.length > 0) {
+          markers.sort((a, b) => String(a.time).localeCompare(String(b.time)));
+          createSeriesMarkers(candleSeries, markers);
+        }
+      }
+
+      // Main chart overlay: MA(5/10/20/60) or BOLL(Upper/Mid/Lower)
+      if (overlay === 'ma') {
+        const maConfigs: Array<{ key: 'ma5' | 'ma10' | 'ma20' | 'ma60'; color: string }> = [
+          { key: 'ma5', color: '#f59e0b' },
+          { key: 'ma10', color: '#3b82f6' },
+          { key: 'ma20', color: '#a855f7' },
+          { key: 'ma60', color: '#06b6d4' },
+        ];
+        for (const cfg of maConfigs) {
+          const pts = preparedKline
+            .filter(({ bar }) => bar[cfg.key] != null && Number.isFinite(bar[cfg.key]))
+            .map(({ time, bar }) => ({ time, value: bar[cfg.key] as number }));
+          if (pts.length >= 2) {
+            const s = chart.addSeries(LineSeries, {
+              color: cfg.color,
+              lineWidth: 1,
+              priceLineVisible: false,
+              lastValueVisible: false,
+              crosshairMarkerVisible: false,
+            });
+            s.setData(pts);
+          }
+        }
+      } else if (overlay === 'boll') {
+        const bollConfigs: Array<{
+          key: 'bollUpper' | 'bollMid' | 'bollLower';
+          color: string;
+          style: LineStyle;
+        }> = [
+          { key: 'bollUpper', color: '#f59e0b', style: LineStyle.Solid },
+          { key: 'bollMid', color: '#3b82f6', style: LineStyle.Dashed },
+          { key: 'bollLower', color: '#a855f7', style: LineStyle.Solid },
+        ];
+        for (const cfg of bollConfigs) {
+          const pts = preparedKline
+            .filter(({ bar }) => bar[cfg.key] != null && Number.isFinite(bar[cfg.key]))
+            .map(({ time, bar }) => ({ time, value: bar[cfg.key] as number }));
+          if (pts.length >= 2) {
+            const s = chart.addSeries(LineSeries, {
+              color: cfg.color,
+              lineWidth: 1,
+              lineStyle: cfg.style,
+              priceLineVisible: false,
+              lastValueVisible: false,
+              crosshairMarkerVisible: false,
+            });
+            s.setData(pts);
+          }
+        }
+      }
+
+      if (showVolume) {
+        const volSeries = chart.addSeries(HistogramSeries, {
+          priceFormat: { type: 'volume' },
+          priceScaleId: 'vol',
+          lastValueVisible: false,
+          priceLineVisible: false,
+        });
+        chart.priceScale('vol').applyOptions({
+          scaleMargins: { top: 0.82, bottom: 0 },
+          visible: false,
+        });
+        volSeries.setData(
+          preparedKline.map(({ time, bar }) => ({
+            time,
+            value: Math.max(0, bar.volume || 0),
+            color: withAlpha(bar.close >= bar.open ? palette.up : palette.down, 0.42),
+          }))
+        );
+      }
+
+      // Synchronized Sub-Indicator Pane (paneIndex = 1): MACD / KDJ / RSI
+      if (subIndicator === 'macd') {
+        const macdBars = preparedKline
+          .filter(({ bar }) => bar.macdBar != null && Number.isFinite(bar.macdBar))
+          .map(({ time, bar }) => ({
+            time,
+            value: bar.macdBar as number,
+            color: withAlpha((bar.macdBar as number) >= 0 ? palette.up : palette.down, 0.72),
+          }));
+        const difPts = preparedKline
+          .filter(({ bar }) => bar.macdDif != null && Number.isFinite(bar.macdDif))
+          .map(({ time, bar }) => ({ time, value: bar.macdDif as number }));
+        const deaPts = preparedKline
+          .filter(({ bar }) => bar.macdDea != null && Number.isFinite(bar.macdDea))
+          .map(({ time, bar }) => ({ time, value: bar.macdDea as number }));
+
+        if (macdBars.length >= 2) {
+          const macdHist = chart.addSeries(
+            HistogramSeries,
+            { priceLineVisible: false, lastValueVisible: false },
+            1
+          );
+          macdHist.setData(macdBars);
+
+          if (difPts.length >= 2) {
+            const difLine = chart.addSeries(
+              LineSeries,
+              {
+                color: '#f59e0b',
+                lineWidth: 1,
+                priceLineVisible: false,
+                lastValueVisible: false,
+                crosshairMarkerVisible: false,
+              },
+              1
+            );
+            difLine.setData(difPts);
+          }
+          if (deaPts.length >= 2) {
+            const deaLine = chart.addSeries(
+              LineSeries,
+              {
+                color: '#3b82f6',
+                lineWidth: 1,
+                priceLineVisible: false,
+                lastValueVisible: false,
+                crosshairMarkerVisible: false,
+              },
+              1
+            );
+            deaLine.setData(deaPts);
+          }
+          const panes = chart.panes();
+          if (panes.length > 1) {
+            panes[1].setHeight(102);
+          }
+        }
+      } else if (subIndicator === 'kdj') {
+        const kPts = preparedKline
+          .filter(({ bar }) => bar.kdjK != null && Number.isFinite(bar.kdjK))
+          .map(({ time, bar }) => ({ time, value: bar.kdjK as number }));
+        const dPts = preparedKline
+          .filter(({ bar }) => bar.kdjD != null && Number.isFinite(bar.kdjD))
+          .map(({ time, bar }) => ({ time, value: bar.kdjD as number }));
+        const jPts = preparedKline
+          .filter(({ bar }) => bar.kdjJ != null && Number.isFinite(bar.kdjJ))
+          .map(({ time, bar }) => ({ time, value: bar.kdjJ as number }));
+
+        if (kPts.length >= 2) {
+          const kLine = chart.addSeries(
+            LineSeries,
+            {
+              color: '#f59e0b',
+              lineWidth: 1,
+              priceLineVisible: false,
+              lastValueVisible: false,
+              crosshairMarkerVisible: false,
+            },
+            1
+          );
+          kLine.setData(kPts);
+          kLine.createPriceLine({
+            price: 80,
+            color: withAlpha(palette.up, 0.4),
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: false,
+            title: '',
+          });
+          kLine.createPriceLine({
+            price: 20,
+            color: withAlpha(palette.down, 0.4),
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: false,
+            title: '',
+          });
+
+          if (dPts.length >= 2) {
+            const dLine = chart.addSeries(
+              LineSeries,
+              {
+                color: '#3b82f6',
+                lineWidth: 1,
+                priceLineVisible: false,
+                lastValueVisible: false,
+                crosshairMarkerVisible: false,
+              },
+              1
+            );
+            dLine.setData(dPts);
+          }
+          if (jPts.length >= 2) {
+            const jLine = chart.addSeries(
+              LineSeries,
+              {
+                color: '#a855f7',
+                lineWidth: 1,
+                priceLineVisible: false,
+                lastValueVisible: false,
+                crosshairMarkerVisible: false,
+              },
+              1
+            );
+            jLine.setData(jPts);
+          }
+          const panes = chart.panes();
+          if (panes.length > 1) {
+            panes[1].setHeight(102);
+          }
+        }
+      } else if (subIndicator === 'rsi') {
+        const r6Pts = preparedKline
+          .filter(({ bar }) => bar.rsi6 != null && Number.isFinite(bar.rsi6))
+          .map(({ time, bar }) => ({ time, value: bar.rsi6 as number }));
+        const r12Pts = preparedKline
+          .filter(({ bar }) => bar.rsi12 != null && Number.isFinite(bar.rsi12))
+          .map(({ time, bar }) => ({ time, value: bar.rsi12 as number }));
+        const r24Pts = preparedKline
+          .filter(({ bar }) => bar.rsi24 != null && Number.isFinite(bar.rsi24))
+          .map(({ time, bar }) => ({ time, value: bar.rsi24 as number }));
+
+        if (r6Pts.length >= 2) {
+          const r6Line = chart.addSeries(
+            LineSeries,
+            {
+              color: '#f59e0b',
+              lineWidth: 1,
+              priceLineVisible: false,
+              lastValueVisible: false,
+              crosshairMarkerVisible: false,
+            },
+            1
+          );
+          r6Line.setData(r6Pts);
+          r6Line.createPriceLine({
+            price: 70,
+            color: withAlpha(palette.up, 0.4),
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: false,
+            title: '',
+          });
+          r6Line.createPriceLine({
+            price: 30,
+            color: withAlpha(palette.down, 0.4),
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: false,
+            title: '',
+          });
+
+          if (r12Pts.length >= 2) {
+            const r12Line = chart.addSeries(
+              LineSeries,
+              {
+                color: '#3b82f6',
+                lineWidth: 1,
+                priceLineVisible: false,
+                lastValueVisible: false,
+                crosshairMarkerVisible: false,
+              },
+              1
+            );
+            r12Line.setData(r12Pts);
+          }
+          if (r24Pts.length >= 2) {
+            const r24Line = chart.addSeries(
+              LineSeries,
+              {
+                color: '#a855f7',
+                lineWidth: 1,
+                priceLineVisible: false,
+                lastValueVisible: false,
+                crosshairMarkerVisible: false,
+              },
+              1
+            );
+            r24Line.setData(r24Pts);
+          }
+          const panes = chart.panes();
+          if (panes.length > 1) {
+            panes[1].setHeight(102);
+          }
+        }
+      }
+
+      const byKey = new Map<string, KlinePoint>(
+        preparedKline.map(({ key, bar }) => [key, bar])
+      );
+      chart.subscribeCrosshairMove((param) => {
+        if (!param.time) {
+          setHoverInfo(null);
+          return;
+        }
+        const bar = byKey.get(String(param.time));
+        if (!bar) return;
+        setHoverInfo({
+          label: bar.date,
+          open: bar.open,
+          high: bar.high,
+          low: bar.low,
+          close: bar.close,
+          changePct:
+            bar.changePercent ?? (bar.open > 0 ? ((bar.close - bar.open) / bar.open) * 100 : 0),
+          turnoverRate: bar.turnoverRate,
+          volume: bar.volume,
+          ma5: bar.ma5,
+          ma10: bar.ma10,
+          ma20: bar.ma20,
+          ma60: bar.ma60,
+          bollUpper: bar.bollUpper,
+          bollMid: bar.bollMid,
+          bollLower: bar.bollLower,
+          dif: bar.macdDif,
+          dea: bar.macdDea,
+          macdBar: bar.macdBar,
+          kdjK: bar.kdjK,
+          kdjD: bar.kdjD,
+          kdjJ: bar.kdjJ,
+          rsi6: bar.rsi6,
+          rsi12: bar.rsi12,
+          rsi24: bar.rsi24,
+        });
+      });
+    }
+
+    chart.timeScale().fitContent();
+
+    return () => {
+      chartRef.current = null;
+      chart.remove();
+    };
+  }, [
+    hasData,
+    isTimeline,
+    isMinuteKline,
+    preparedTimeline,
+    preparedKline,
+    prevClose,
+    costPrice,
+    transactions,
+    assetType,
+    overlay,
+    showVolume,
+    showCostLine,
+    showTradeMarkers,
+    subIndicator,
+    themeRevision,
+  ]);
+
+  if (loading && !hasData) {
+    return (
+      <div className="mg-chart-empty" style={{ height: effectiveHeight }}>
+        正在加载专业行情图表...
+      </div>
+    );
+  }
+
+  if (!hasData) {
+    return (
+      <div className="mg-chart-empty" style={{ height: effectiveHeight }}>
+        暂无{isTimeline ? '分时' : 'K线'}行情数据
+      </div>
+    );
+  }
+
+  const telemetry = hoverInfo || defaultTelemetry;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      {/* Hover Telemetry Strip */}
-      <div
-        className="num"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          fontSize: 10.5,
-          color: 'var(--text-secondary)',
-          minHeight: 16,
-          gap: 6,
-          flexWrap: 'wrap',
-        }}
-      >
-        {isTimeline ? (
-          activeTimeline ? (
-            <>
-              <span>{activeTimeline.time}</span>
-              <span>价 {formatPrice(activeTimeline.price, assetType)}</span>
-              {activeTimeline.avgPrice ? <span>均 {formatPrice(activeTimeline.avgPrice, assetType)}</span> : null}
-              <span className={activeTimeline.price >= ref ? 'is-up' : 'is-down'}>
-                {ref > 0 ? formatPercent(((activeTimeline.price - ref) / ref) * 100) : '--'}
+    <div className="mg-tv-chart-wrap">
+      {/* Live Crosshair OHLCV + Indicator Legend */}
+      <div className="mg-chart-legend-stack">
+        <div className="mg-chart-legend num">
+          <div className="mg-chart-legend-left">
+            {telemetry && isTimeline && (
+              <>
+                <span className="mg-leg-dim">{telemetry.label}</span>
+                {telemetry.price != null && (
+                  <span>
+                    价 <strong className={trendClass(telemetry.changePct)}>{formatPrice(telemetry.price, assetType)}</strong>
+                  </span>
+                )}
+                {telemetry.avgPrice != null && telemetry.avgPrice > 0 && (
+                  <span style={{ color: '#f59e0b' }}>
+                    均 {formatPrice(telemetry.avgPrice, assetType)}
+                  </span>
+                )}
+                {telemetry.changePct != null && (
+                  <span className={trendClass(telemetry.changePct)}>
+                    {formatPercent(telemetry.changePct)}
+                  </span>
+                )}
+                {telemetry.volume != null && telemetry.volume > 0 && (
+                  <span className="mg-leg-dim">量 {formatCompactNumber(telemetry.volume)}</span>
+                )}
+              </>
+            )}
+
+            {telemetry && !isTimeline && (
+              <>
+                <span className="mg-leg-dim">{telemetry.label}</span>
+                {telemetry.open != null && (
+                  <span>开 {formatPrice(telemetry.open, assetType)}</span>
+                )}
+                {telemetry.high != null && (
+                  <span>高 {formatPrice(telemetry.high, assetType)}</span>
+                )}
+                {telemetry.low != null && (
+                  <span>低 {formatPrice(telemetry.low, assetType)}</span>
+                )}
+                {telemetry.close != null && (
+                  <span className={trendClass(telemetry.changePct)}>
+                    收 <strong>{formatPrice(telemetry.close, assetType)}</strong>
+                  </span>
+                )}
+                {telemetry.changePct != null && (
+                  <span className={trendClass(telemetry.changePct)}>
+                    {formatPercent(telemetry.changePct)}
+                  </span>
+                )}
+                {telemetry.turnoverRate != null && (
+                  <span className="mg-leg-dim">换 {telemetry.turnoverRate.toFixed(2)}%</span>
+                )}
+                {telemetry.volume != null && telemetry.volume > 0 && (
+                  <span className="mg-leg-dim">量 {formatCompactNumber(telemetry.volume)}</span>
+                )}
+              </>
+            )}
+          </div>
+
+          <button
+            type="button"
+            className="mg-chart-reset"
+            title="重置缩放与视野"
+            onClick={() => chartRef.current?.timeScale().fitContent()}
+          >
+            <RotateCcw size={12} />
+          </button>
+        </div>
+
+        {/* Line 2: Colored Indicator Values */}
+        {telemetry && !isTimeline && (overlay !== 'none' || subIndicator !== 'none') && (
+          <div className="mg-chart-ind-legend num">
+            {overlay === 'ma' && (
+              <>
+                {telemetry.ma5 != null && (
+                  <span style={{ color: '#f59e0b' }}>MA5 {formatPrice(telemetry.ma5, assetType)}</span>
+                )}
+                {telemetry.ma10 != null && (
+                  <span style={{ color: '#3b82f6' }}>MA10 {formatPrice(telemetry.ma10, assetType)}</span>
+                )}
+                {telemetry.ma20 != null && (
+                  <span style={{ color: '#a855f7' }}>MA20 {formatPrice(telemetry.ma20, assetType)}</span>
+                )}
+                {telemetry.ma60 != null && (
+                  <span style={{ color: '#06b6d4' }}>MA60 {formatPrice(telemetry.ma60, assetType)}</span>
+                )}
+              </>
+            )}
+            {overlay === 'boll' && (
+              <>
+                {telemetry.bollUpper != null && (
+                  <span style={{ color: '#f59e0b' }}>
+                    BOLL上 {formatPrice(telemetry.bollUpper, assetType)}
+                  </span>
+                )}
+                {telemetry.bollMid != null && (
+                  <span style={{ color: '#3b82f6' }}>
+                    中 {formatPrice(telemetry.bollMid, assetType)}
+                  </span>
+                )}
+                {telemetry.bollLower != null && (
+                  <span style={{ color: '#a855f7' }}>
+                    下 {formatPrice(telemetry.bollLower, assetType)}
+                  </span>
+                )}
+              </>
+            )}
+
+            {subIndicator === 'macd' && telemetry.dif != null && (
+              <span className="mg-ind-sep">
+                <span style={{ color: '#f59e0b' }}>DIF {telemetry.dif.toFixed(2)}</span>
+                {telemetry.dea != null && (
+                  <span style={{ color: '#3b82f6' }}>DEA {telemetry.dea.toFixed(2)}</span>
+                )}
+                {telemetry.macdBar != null && (
+                  <span className={trendClass(telemetry.macdBar)}>
+                    MACD {telemetry.macdBar.toFixed(2)}
+                  </span>
+                )}
               </span>
-            </>
-          ) : (
-            <>
-              <span>高 {formatPrice(maxP, assetType)}</span>
-              <span>昨收 {formatPrice(ref, assetType)}</span>
-              <span>低 {formatPrice(minP, assetType)}</span>
-            </>
-          )
-        ) : activeBar ? (
-          <>
-            <span>{activeBar.date}</span>
-            <span>开 {formatPrice(activeBar.open, assetType)}</span>
-            <span>收 {formatPrice(activeBar.close, assetType)}</span>
-            <span style={{ color: '#f59e0b' }}>MA5 {activeBar.ma5 ? activeBar.ma5.toFixed(2) : '--'}</span>
-            <span style={{ color: '#38bdf8' }}>MA10 {activeBar.ma10 ? activeBar.ma10.toFixed(2) : '--'}</span>
-            <span style={{ color: '#c084fc' }}>MA20 {activeBar.ma20 ? activeBar.ma20.toFixed(2) : '--'}</span>
-          </>
-        ) : null}
+            )}
+
+            {subIndicator === 'kdj' && telemetry.kdjK != null && (
+              <span className="mg-ind-sep">
+                <span style={{ color: '#f59e0b' }}>K {telemetry.kdjK.toFixed(1)}</span>
+                {telemetry.kdjD != null && (
+                  <span style={{ color: '#3b82f6' }}>D {telemetry.kdjD.toFixed(1)}</span>
+                )}
+                {telemetry.kdjJ != null && (
+                  <span style={{ color: '#a855f7' }}>J {telemetry.kdjJ.toFixed(1)}</span>
+                )}
+              </span>
+            )}
+
+            {subIndicator === 'rsi' && telemetry.rsi6 != null && (
+              <span className="mg-ind-sep">
+                <span style={{ color: '#f59e0b' }}>RSI6 {telemetry.rsi6.toFixed(1)}</span>
+                {telemetry.rsi12 != null && (
+                  <span style={{ color: '#3b82f6' }}>RSI12 {telemetry.rsi12.toFixed(1)}</span>
+                )}
+                {telemetry.rsi24 != null && (
+                  <span style={{ color: '#a855f7' }}>RSI24 {telemetry.rsi24.toFixed(1)}</span>
+                )}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        style={{ width: '100%', height: 'auto', display: 'block', cursor: 'crosshair' }}
-        onMouseMove={handleMouseMove}
-        onMouseLeave={() => setHoverIdx(null)}
-      >
-        <defs>
-          <linearGradient id="stockgoAreaGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.28" />
-            <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.01" />
-          </linearGradient>
-        </defs>
-
-        {/* Horizontal grid lines */}
-        {[0.2, 0.5, 0.8].map((ratio) => {
-          const y = padTop + ratio * (priceHeight - padTop);
-          return (
-            <line
-              key={ratio}
-              x1={padX}
-              y1={y}
-              x2={width - padX}
-              y2={y}
-              stroke="var(--border-subtle)"
-              strokeWidth={0.8}
-            />
-          );
-        })}
-
-        {isTimeline ? (
-          <>
-            {/* Previous close dashed baseline */}
-            <line
-              x1={padX}
-              y1={yFor(ref)}
-              x2={width - padX}
-              y2={yFor(ref)}
-              stroke="var(--border-strong)"
-              strokeWidth={1}
-              strokeDasharray="3 3"
-            />
-            {/* Area fill */}
-            <path
-              d={`${buildLinePath(timeline.map((p) => p.price))} L${xFor(count - 1).toFixed(1)},${priceHeight} L${xFor(0).toFixed(1)},${priceHeight} Z`}
-              fill="url(#stockgoAreaGrad)"
-            />
-            {/* Avg price yellow curve */}
-            <path
-              d={buildLinePath(timeline.map((p) => p.avgPrice))}
-              fill="none"
-              stroke="#f59e0b"
-              strokeWidth={1}
-              opacity={0.75}
-            />
-            {/* Intraday main line */}
-            <path
-              d={buildLinePath(timeline.map((p) => p.price))}
-              fill="none"
-              stroke="var(--accent)"
-              strokeWidth={1.7}
-              strokeLinejoin="round"
-            />
-            {/* Volume bars */}
-            {timeline.map((p, i) => {
-              const h = ((p.volume || 0) / maxVol) * volHeight;
-              const prev = i > 0 ? timeline[i - 1].price : ref;
-              return (
-                <rect
-                  key={i}
-                  x={xFor(i) - 0.8}
-                  y={volTop + (volHeight - h)}
-                  width={Math.max(1.2, (width - padX * 2) / count - 0.6)}
-                  height={Math.max(0.5, h)}
-                  fill={p.price >= prev ? 'var(--up)' : 'var(--down)'}
-                  opacity={0.45}
-                />
-              );
-            })}
-          </>
-        ) : (
-          <>
-            {/* Candlesticks + volume */}
-            {kline.map((bar, i) => {
-              const cx = xFor(i);
-              const isRise = bar.close >= bar.open;
-              const color = isRise ? 'var(--up)' : 'var(--down)';
-              const candleW = Math.max(2, Math.min(7, ((width - padX * 2) / count) * 0.65));
-              const bodyTop = yFor(Math.max(bar.open, bar.close));
-              const bodyBot = yFor(Math.min(bar.open, bar.close));
-              const volH = ((bar.volume || 0) / maxVol) * volHeight;
-
-              return (
-                <g key={bar.date}>
-                  <line
-                    x1={cx}
-                    y1={yFor(bar.high)}
-                    x2={cx}
-                    y2={yFor(bar.low)}
-                    stroke={color}
-                    strokeWidth={1}
-                  />
-                  <rect
-                    x={cx - candleW / 2}
-                    y={bodyTop}
-                    width={candleW}
-                    height={Math.max(1.2, bodyBot - bodyTop)}
-                    fill={color}
-                    rx={0.8}
-                  />
-                  <rect
-                    x={cx - candleW / 2}
-                    y={volTop + (volHeight - volH)}
-                    width={candleW}
-                    height={Math.max(0.6, volH)}
-                    fill={color}
-                    opacity={0.45}
-                  />
-                </g>
-              );
-            })}
-
-            {/* Moving Averages */}
-            <path d={buildLinePath(kline.map((k) => k.ma5))} fill="none" stroke="#f59e0b" strokeWidth={1.1} />
-            <path d={buildLinePath(kline.map((k) => k.ma10))} fill="none" stroke="#38bdf8" strokeWidth={1.1} />
-            <path d={buildLinePath(kline.map((k) => k.ma20))} fill="none" stroke="#c084fc" strokeWidth={1.1} />
-          </>
-        )}
-
-        {/* Interactive Crosshair */}
-        {hoverIdx !== null && (
-          <line
-            x1={xFor(hoverIdx)}
-            y1={padTop}
-            x2={xFor(hoverIdx)}
-            y2={volTop + volHeight}
-            stroke="var(--text-muted)"
-            strokeWidth={0.9}
-            strokeDasharray="3 3"
-          />
-        )}
-      </svg>
+      {/* Lightweight Charts Auto-Resizing HiDPI Canvas */}
+      <div
+        ref={containerRef}
+        className="mg-tv-canvas"
+        style={{ height: effectiveHeight }}
+      />
     </div>
   );
 };

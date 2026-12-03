@@ -1,54 +1,102 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
+  ChevronLeft,
   Image,
+  Info,
+  Minimize2,
   Moon,
+  PanelLeft,
   Pin,
   Plus,
   Search,
   Settings,
+  Sparkles,
   Sun,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import type {
-  ACPEvent,
-  ACPStatus,
+  AdjustMode,
   AppSettings,
   AppState,
+  ChartMode,
+  ChatTurn,
   DetectedEnvironment,
   LiveQuote,
+  PendingPermission,
+  ProviderEvent,
+  ProviderProfile,
+  ProviderStatus,
   Transaction,
+  UpdateCheck,
   WatchlistItem,
   WindowState,
 } from './types/domain';
-import { backend } from './services/wailsBridge';
+import { backend, isMobilePlatform, isWailsRuntime } from './services/wailsBridge';
 import {
   fetchIndexQuotes,
+  fetchIntradayTimeline,
+  fetchKlineData,
+  fetchStockDetailBundle,
+  fetchStockExtras,
   fetchWatchlistQuotes,
+  type StockDetailData,
+  type StockDetailExtras,
 } from './services/marketService';
 import { computePortfolioSummary } from './engine/ledger';
-import { normalizeSymbolKey } from './utils/format';
+import { formatMoney, formatPercent, formatPrice, normalizeSymbolKey } from './utils/format';
+import {
+  buildMarketBriefingPrompt,
+  buildPortfolioReviewPrompt,
+  buildStockDiagnosisPrompt,
+} from './utils/promptBuilder';
+import {
+  appendStreamChunk,
+  extractTurnMarkdown,
+  finishAssistantTurn,
+  insightRecordsToTurns,
+  selectLastSessionRecords,
+  upsertPlanBlock,
+  upsertToolBlock,
+} from './utils/chatStream';
 import { IndexRibbon } from './components/IndexRibbon';
 import { PortfolioHero } from './components/PortfolioHero';
 import { WatchlistTable } from './components/WatchlistTable';
 import { MiniWidgetView } from './components/MiniWidgetView';
+import { StockDetailPanel } from './components/StockDetailPanel';
+import { AIInsightPanel } from './components/AIInsightPanel';
 import { SearchStockModal } from './components/SearchStockModal';
 import { TransactionModal } from './components/TransactionModal';
-import { SettingsModal } from './components/SettingsModal';
+import { SettingsModal, SettingsView, type SettingsTab } from './components/SettingsModal';
+import { AboutDialog, type UpdateState } from './components/AboutDialog';
 import { ImageImportModal } from './components/ImageImportModal';
 import { TrafficLights } from './components/TrafficLights';
+import { SegmentedControl } from './components/ui/SegmentedControl';
 
-const DEFAULT_ACP_STATUS: ACPStatus = {
+const DEFAULT_PROVIDER_STATUS: ProviderStatus = {
+  providerId: '',
+  providerName: '',
+  kind: 'acp',
   connected: false,
   busy: false,
-  agentName: '',
-  agentVersion: '',
-  command: '',
+  model: '',
   sessionId: '',
-  mcpAttached: false,
+  toolsEnabled: false,
   lastError: '',
 };
 
 const ASSET_COLLAPSED_STORAGE_KEY = 'stockgo:asset-strip-collapsed';
+const AUTO_EXPAND_WIDTH = 680;
+const AUTO_COLLAPSE_WIDTH = 580;
+
+interface PendingTurnMeta {
+  title: string;
+  scope: 'stock' | 'portfolio' | 'market' | 'chat';
+  symbol: string;
+  prompt: string;
+  agentName: string;
+}
 
 export function App() {
   const [appState, setAppState] = useState<AppState | null>(null);
@@ -56,27 +104,51 @@ export function App() {
     miniMode: false,
     alwaysOnTop: false,
     maximised: false,
+    expanded: false,
+    sidebarCollapsed: false,
   });
+
+  // Detect mobile runtime or narrow non-Wails mobile browser preview
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 960
+  );
+  const mobileMode = useMemo(() => {
+    if (isMobilePlatform()) return true;
+    return !isWailsRuntime() && viewportWidth <= 640;
+  }, [viewportWidth]);
+
+  // Desktop right-pane state & Mobile tab/push navigation
+  const [rightTab, setRightTab] = useState<'detail' | 'ai'>('detail');
+  const [mobileTab, setMobileTab] = useState<'market' | 'ai' | 'settings'>('market');
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
 
   // Live market data
   const [indices, setIndices] = useState<LiveQuote[]>([]);
   const [quotes, setQuotes] = useState<Record<string, LiveQuote>>({});
   const [quotesLoading, setQuotesLoading] = useState(false);
+  const [lastQuoteAt, setLastQuoteAt] = useState('');
   const [fxRefreshing, setFxRefreshing] = useState(false);
   const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
 
-  // Phone shell local state
+  // Stock detail & K-line state
+  const [chartMode, setChartMode] = useState<ChartMode>('daily');
+  const [adjustMode, setAdjustMode] = useState<AdjustMode>('qfq');
+  const [detailData, setDetailData] = useState<StockDetailData | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  // Watchlist search & collapsible asset strip
   const [searchText, setSearchText] = useState('');
   const [searchModalKeyword, setSearchModalKeyword] = useState('');
   const [assetCollapsed, setAssetCollapsed] = useState<boolean>(() => {
     try {
-      return localStorage.getItem(ASSET_COLLAPSED_STORAGE_KEY) === '1';
+      const saved = localStorage.getItem(ASSET_COLLAPSED_STORAGE_KEY);
+      return saved === null ? true : saved === '1';
     } catch {
-      return false;
+      return true;
     }
   });
 
-  // Modals
+  // Modals / Bottom Sheets
   const [searchOpen, setSearchOpen] = useState(false);
   const [imageImportOpen, setImageImportOpen] = useState(false);
   const [pastedImageFile, setPastedImageFile] = useState<File | null>(null);
@@ -84,20 +156,124 @@ export function App() {
   const [txDefaultItem, setTxDefaultItem] = useState<WatchlistItem | null>(null);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('appearance');
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [updateState, setUpdateState] = useState<UpdateState>({ checking: false });
 
-  // ACP status (mirrored for settings & topbar indicator)
+  // Unified Provider & Per-Stock Bound AI chat state
   const [detectedEnv, setDetectedEnv] = useState<DetectedEnvironment | null>(null);
-  const [acpStatus, setAcpStatus] = useState<ACPStatus>(DEFAULT_ACP_STATUS);
+  const [providerStatus, setProviderStatus] = useState<ProviderStatus>(DEFAULT_PROVIDER_STATUS);
+  const [providerSwitching, setProviderSwitching] = useState(false);
+  const [chatTurnsByKey, setChatTurnsByKey] = useState<Record<string, ChatTurn[]>>({});
+  const [pendingPermission, setPendingPermission] = useState<PendingPermission | null>(null);
 
   const [toast, setToast] = useState('');
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingMetaRef = useRef<PendingTurnMeta | null>(null);
+  const streamingTargetKeyRef = useRef<string>('__global__');
+  const prevViewportWidthRef = useRef<number>(
+    typeof window !== 'undefined' ? window.innerWidth : 960
+  );
+  const suppressAutoCollapseUntilRef = useRef<number>(0);
+
+  const updateTurnsForKey = useCallback(
+    (key: string, updater: (prev: ChatTurn[]) => ChatTurn[]) => {
+      setChatTurnsByKey((map) => ({
+        ...map,
+        [key]: updater(map[key] ?? []),
+      }));
+    },
+    []
+  );
+
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Automatically expand/collapse the right detail workspace based on desktop window width
+  // (e.g. maximising or dragging wider always opens the right pane instead of stretching a lone sidebar).
+  useEffect(() => {
+    const prevWidth = prevViewportWidthRef.current;
+    prevViewportWidthRef.current = viewportWidth;
+
+    if (!appState || mobileMode || windowState.miniMode) return;
+
+    if (viewportWidth >= AUTO_EXPAND_WIDTH && !windowState.expanded) {
+      if (!selectedSymbol && appState.watchlist.length > 0) {
+        setSelectedSymbol(appState.watchlist[0].symbol);
+      }
+      setWindowState((prev) => ({ ...prev, expanded: true }));
+      void backend.syncExpanded(true).then(setWindowState).catch(console.error);
+    } else if (
+      viewportWidth < AUTO_COLLAPSE_WIDTH &&
+      prevWidth >= AUTO_COLLAPSE_WIDTH &&
+      windowState.expanded &&
+      !windowState.sidebarCollapsed &&
+      Date.now() > suppressAutoCollapseUntilRef.current
+    ) {
+      setWindowState((prev) => ({ ...prev, expanded: false, sidebarCollapsed: false }));
+      void backend.syncExpanded(false).then(setWindowState).catch(console.error);
+    }
+  }, [
+    appState,
+    mobileMode,
+    viewportWidth,
+    windowState.miniMode,
+    windowState.expanded,
+    windowState.sidebarCollapsed,
+    selectedSymbol,
+  ]);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setToast(''), 2800);
   }, []);
+
+  // Online update check (MarkGo-style 6h background cache + manual refresh)
+  const checkUpdate = useCallback(
+    async (manual = true) => {
+      setUpdateState((prev) => ({ ...prev, checking: true }));
+      const customUrl = appState?.settings.updateManifestUrl || '';
+      try {
+        const res = await backend.checkUpdate(manual, customUrl);
+        setUpdateState({ checking: false, result: res });
+        return res;
+      } catch (err) {
+        const fallback: UpdateCheck = {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+        setUpdateState({ checking: false, result: fallback });
+        return fallback;
+      }
+    },
+    [appState?.settings.updateManifestUrl]
+  );
+
+  const autoCheckEnabled = appState ? appState.settings.autoCheckUpdate !== false : false;
+  useEffect(() => {
+    if (!appState || mobileMode || !autoCheckEnabled) return;
+    const run = async () => {
+      const r = await checkUpdate(false);
+      if (r.ok && r.hasUpdate) {
+        showToast(
+          `发现新版本 v${r.latest}，${r.installable ? '可在「关于」中一键更新' : '可在「关于」中前往下载'}`
+        );
+      }
+    };
+    const timer = window.setTimeout(() => void run(), 5000);
+    const interval = window.setInterval(() => void run(), 6 * 60 * 60 * 1000);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(interval);
+    };
+  }, [appState, mobileMode, autoCheckEnabled, checkUpdate, showToast]);
+
+  const hasUpdate = Boolean(updateState.result?.ok && updateState.result.hasUpdate);
 
   const openSearchModal = useCallback((keyword = '') => {
     setSearchModalKeyword(keyword);
@@ -122,14 +298,14 @@ export function App() {
     Promise.all([
       backend.getAppState(),
       backend.getWindowState(),
-      backend.getACPStatus(),
-      backend.detectACPEnvironment(),
+      backend.getProviderStatus(),
+      backend.detectEnvironment(),
     ])
       .then(([st, win, status, env]) => {
         if (!active) return;
         setAppState(st);
         setWindowState(win);
-        setAcpStatus(status);
+        setProviderStatus(status);
         setDetectedEnv(env);
         if (st.watchlist.length > 0) {
           setSelectedSymbol(st.watchlist[0].symbol);
@@ -142,21 +318,89 @@ export function App() {
     };
   }, []);
 
-  // 2. Cross-window state sync & ACP status sync
+  // 2. State sync & Unified Provider streaming events
   useEffect(() => {
     const unsubState = backend.onStateUpdated((nextState) => {
       setAppState(nextState);
     });
-    const unsubACP = backend.onACPEvent((evt: ACPEvent) => {
+
+    const unsubProvider = backend.onProviderEvent((evt: ProviderEvent) => {
       if (evt.type === 'status' && evt.status) {
-        setAcpStatus(evt.status);
+        setProviderStatus(evt.status);
+        return;
+      }
+      const targetKey = streamingTargetKeyRef.current || '__global__';
+      if (evt.type === 'thought_chunk' && evt.text) {
+        updateTurnsForKey(targetKey, (prev) => appendStreamChunk(prev, 'thought', evt.text || ''));
+        return;
+      }
+      if (evt.type === 'agent_chunk' && evt.text) {
+        updateTurnsForKey(targetKey, (prev) => appendStreamChunk(prev, 'text', evt.text || ''));
+        return;
+      }
+      if (evt.type === 'tool_call' || evt.type === 'tool_update') {
+        updateTurnsForKey(targetKey, (prev) =>
+          upsertToolBlock(prev, {
+            toolCallId: evt.toolCallId || '',
+            title: evt.toolTitle || evt.toolKind || '行情工具',
+            toolKind: evt.toolKind || '',
+            status: evt.toolStatus || (evt.type === 'tool_call' ? 'running' : 'completed'),
+          })
+        );
+        return;
+      }
+      if (evt.type === 'plan' && evt.text) {
+        updateTurnsForKey(targetKey, (prev) => upsertPlanBlock(prev, evt.text || ''));
+        return;
+      }
+      if (evt.type === 'permission_request' && evt.permissionId) {
+        setPendingPermission({
+          permissionId: evt.permissionId,
+          toolCallId: evt.toolCallId || '',
+          toolTitle: evt.toolTitle || '执行工具',
+          toolKind: evt.toolKind || '',
+          options: evt.permissionOptions || [],
+        });
+        return;
+      }
+      if (evt.type === 'prompt_done' || evt.type === 'prompt_error') {
+        setPendingPermission(null);
+        const errMsg = evt.type === 'prompt_error' ? evt.error || '分析请求失败' : undefined;
+        updateTurnsForKey(targetKey, (prev) => {
+          const next = finishAssistantTurn(prev, errMsg);
+          const meta = pendingMetaRef.current;
+          pendingMetaRef.current = null;
+          if (meta && !errMsg) {
+            const last = next[next.length - 1];
+            const markdown = last?.blocks ? extractTurnMarkdown(last.blocks) : last?.content || '';
+            if (markdown.trim()) {
+              void backend
+                .saveInsight({
+                  id: '',
+                  sessionId: evt.sessionId || '',
+                  title: meta.title,
+                  scope: meta.scope,
+                  symbol: meta.symbol,
+                  prompt: meta.prompt,
+                  response: markdown,
+                  blocks: last?.blocks,
+                  agentName: meta.agentName,
+                  createdAt: new Date().toISOString(),
+                })
+                .then(setAppState)
+                .catch(console.error);
+            }
+          }
+          return next;
+        });
       }
     });
+
     return () => {
       unsubState();
-      unsubACP();
+      unsubProvider();
     };
-  }, []);
+  }, [updateTurnsForKey]);
 
   // 3. Sync theme & color scheme CSS attributes
   useEffect(() => {
@@ -197,7 +441,7 @@ export function App() {
     };
   }, [imageImportOpen, openSearchModal, searchText]);
 
-  // 5. Market data polling via chengzuopeng/stock-sdk
+  // 5. Market data polling via stock-sdk
   const refreshQuotes = useCallback(async () => {
     if (!appState) return;
     setQuotesLoading(true);
@@ -207,23 +451,62 @@ export function App() {
         fetchWatchlistQuotes(appState.watchlist),
       ]);
       setIndices(idxList);
-      setQuotes((prev) => ({ ...prev, ...quoteMap }));
+      setQuotes(quoteMap);
+      const now = new Date();
+      setLastQuoteAt(
+        `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`
+      );
     } catch (err) {
-      console.error('Quote polling failed:', err);
+      console.error('quote polling failed:', err);
     } finally {
       setQuotesLoading(false);
     }
-  }, [appState?.watchlist, appState?.settings.indices]);
+  }, [appState?.settings.indices, appState?.watchlist]);
 
   useEffect(() => {
     if (!appState) return;
-    refreshQuotes();
-    const intervalMs = Math.max(3, appState.settings.refreshIntervalSec || 10) * 1000;
-    const timer = setInterval(refreshQuotes, intervalMs);
+    void refreshQuotes();
+    const intervalMs = Math.max(5, appState.settings.refreshIntervalSec || 10) * 1000;
+    const timer = setInterval(() => {
+      void refreshQuotes();
+    }, intervalMs);
     return () => clearInterval(timer);
   }, [refreshQuotes, appState?.settings.refreshIntervalSec]);
 
-  // 6. Portfolio ledger computation
+  // Refresh FX rates once on startup if stale
+  const handleRefreshFX = useCallback(async () => {
+    if (!appState) return;
+    setFxRefreshing(true);
+    try {
+      const rates = await backend.fetchFXRates();
+      const nextSettings: AppSettings = { ...appState.settings, fxRates: rates };
+      const saved = await backend.saveSettings(nextSettings);
+      setAppState(saved);
+      showToast(`汇率已更新: USD=${rates.USD.toFixed(4)} / HKD=${rates.HKD.toFixed(4)}`);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : '汇率刷新失败');
+    } finally {
+      setFxRefreshing(false);
+    }
+  }, [appState, showToast]);
+
+  const fxInitRef = useRef(false);
+  useEffect(() => {
+    if (!appState || fxInitRef.current) return;
+    fxInitRef.current = true;
+    const updatedAt = appState.settings.fxRates.updatedAt ? Date.parse(appState.settings.fxRates.updatedAt) : 0;
+    if (!updatedAt || Date.now() - updatedAt > 6 * 3600 * 1000) {
+      void backend
+        .fetchFXRates()
+        .then(async (rates) => {
+          const saved = await backend.saveSettings({ ...appState.settings, fxRates: rates });
+          setAppState(saved);
+        })
+        .catch(() => {});
+    }
+  }, [appState]);
+
+  // Derived portfolio metrics & selected item
   const summary = useMemo(() => {
     if (!appState) {
       return computePortfolioSummary([], [], {}, { HKD: 0.925, USD: 7.23, updatedAt: '', source: '' });
@@ -236,200 +519,472 @@ export function App() {
     );
   }, [appState, quotes]);
 
-  const existingSymbolSet = useMemo(() => {
-    const s = new Set<string>();
-    for (const w of appState?.watchlist ?? []) {
-      s.add(normalizeSymbolKey(w.symbol));
-    }
-    return s;
-  }, [appState?.watchlist]);
-
   const selectedItem = useMemo(() => {
-    if (!appState || !selectedSymbol) return null;
-    const key = normalizeSymbolKey(selectedSymbol);
-    return appState.watchlist.find((w) => normalizeSymbolKey(w.symbol) === key) ?? null;
+    if (!appState) return null;
+    if (selectedSymbol) {
+      const found = appState.watchlist.find(
+        (w) => normalizeSymbolKey(w.symbol) === normalizeSymbolKey(selectedSymbol)
+      );
+      if (found) return found;
+    }
+    return appState.watchlist[0] || null;
   }, [appState, selectedSymbol]);
 
-  // --- Mutations ---
-  const updateSettings = async (patch: Partial<AppSettings>) => {
-    if (!appState) return;
-    const saved = await backend.saveSettings({ ...appState.settings, ...patch });
-    setAppState(saved);
-  };
-
-  const handleRefreshFX = async () => {
-    if (!appState) return;
-    setFxRefreshing(true);
-    try {
-      const fx = await backend.fetchFXRates();
-      const saved = await backend.saveSettings({ ...appState.settings, fxRates: fx });
-      setAppState(saved);
-      showToast(`已更新汇率 USD ${fx.USD} · HKD ${fx.HKD}`);
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : '汇率刷新失败');
-    } finally {
-      setFxRefreshing(false);
+  // Per-stock bound AI chat key & turns (selecting any stock loads its latest insight, or empty if none)
+  const activeChatKey = selectedItem ? normalizeSymbolKey(selectedItem.symbol) : '__global__';
+  const activeChatTurns = useMemo<ChatTurn[]>(() => {
+    if (Object.prototype.hasOwnProperty.call(chatTurnsByKey, activeChatKey)) {
+      return chatTurnsByKey[activeChatKey];
     }
-  };
+    if (!appState) return [];
+    const matching =
+      activeChatKey === '__global__'
+        ? appState.insights.filter((rec) => !rec.symbol)
+        : appState.insights.filter((rec) => normalizeSymbolKey(rec.symbol) === activeChatKey);
+    if (matching.length === 0) return [];
+    return insightRecordsToTurns(selectLastSessionRecords(matching));
+  }, [chatTurnsByKey, activeChatKey, appState?.insights]);
 
-  const handleAddWatchlist = async (item: WatchlistItem, openTxAfter?: boolean) => {
+  const selectedQuote = selectedItem ? quotes[normalizeSymbolKey(selectedItem.symbol)] : undefined;
+  const selectedPosition = selectedItem ? summary.positions[normalizeSymbolKey(selectedItem.symbol)] : undefined;
+
+  const selectedTransactions = useMemo(() => {
+    if (!appState || !selectedItem) return [];
+    const k = normalizeSymbolKey(selectedItem.symbol);
+    return appState.transactions.filter((t) => normalizeSymbolKey(t.symbol) === k);
+  }, [appState, selectedItem]);
+
+  // Fetch rich stock extras (signals, chips, fund flow, anomalies, dividends) once per selected symbol
+  const detailVisible = mobileMode ? mobileDetailOpen : windowState.expanded && rightTab === 'detail';
+  const EMPTY_EXTRAS: StockDetailExtras = useMemo(
+    () => ({
+      signals: [],
+      fundFlowSummary: null,
+      fundFlowDaily: [],
+      largeOrder: null,
+      chip: null,
+      anomalies: [],
+      dividends: [],
+      fundProfile: null,
+      dailyHeatmap: [],
+      marketStatus: 'closed',
+    }),
+    []
+  );
+
+  useEffect(() => {
+    if (!selectedItem || !detailVisible) return;
+    if (selectedItem.market === 'FUND' && chartMode !== 'timeline' && chartMode !== 'daily') {
+      setChartMode('daily');
+    }
+    let active = true;
+    setDetailData({ timeline: [], kline: [], ...EMPTY_EXTRAS });
+    fetchStockExtras(selectedItem.symbol, selectedItem.market)
+      .then((extras) => {
+        if (!active) return;
+        setDetailData((prev) => ({
+          timeline: prev?.timeline ?? [],
+          kline: prev?.kline ?? [],
+          ...extras,
+        }));
+      })
+      .catch(console.error);
+    return () => {
+      active = false;
+    };
+  }, [selectedItem?.symbol, selectedItem?.market, detailVisible, EMPTY_EXTRAS]);
+
+  // Fetch active chart series (timeline or minute/daily/weekly/monthly K-line) without re-fetching extras
+  useEffect(() => {
+    if (!selectedItem || !detailVisible) return;
+    let active = true;
+    setDetailLoading(true);
+
+    if (chartMode === 'timeline') {
+      fetchIntradayTimeline(selectedItem.symbol, selectedItem.market)
+        .then((timeline) => {
+          if (!active) return;
+          setDetailData((prev) => ({
+            ...(prev ?? { kline: [], ...EMPTY_EXTRAS }),
+            timeline,
+          }));
+        })
+        .catch(console.error)
+        .finally(() => {
+          if (active) setDetailLoading(false);
+        });
+    } else {
+      fetchKlineData(selectedItem.symbol, selectedItem.market, chartMode, adjustMode)
+        .then((kline) => {
+          if (!active) return;
+          setDetailData((prev) => ({
+            ...(prev ?? { timeline: [], ...EMPTY_EXTRAS }),
+            kline,
+          }));
+        })
+        .catch(console.error)
+        .finally(() => {
+          if (active) setDetailLoading(false);
+        });
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [selectedItem?.symbol, selectedItem?.market, chartMode, adjustMode, detailVisible, EMPTY_EXTRAS]);
+
+  // Active Provider resolution
+  const activeProvider = useMemo<ProviderProfile | null>(() => {
+    if (!appState) return null;
+    const list = appState.settings.providers || [];
+    const filtered = mobileMode ? list.filter((p) => p.kind !== 'acp') : list;
+    return (
+      filtered.find((p) => p.id === appState.settings.activeProviderId) ||
+      filtered[0] ||
+      list[0] ||
+      null
+    );
+  }, [appState, mobileMode]);
+
+  const existingSymbolSet = useMemo(
+    () => new Set((appState?.watchlist || []).map((w) => normalizeSymbolKey(w.symbol))),
+    [appState?.watchlist]
+  );
+
+  // Settings helper
+  const updateSettings = useCallback(
+    async (patch: Partial<AppSettings>) => {
+      if (!appState) return;
+      const saved = await backend.saveSettings({ ...appState.settings, ...patch });
+      setAppState(saved);
+    },
+    [appState]
+  );
+
+  // Single-window expand/collapse helpers
+  const openRightPane = useCallback(
+    async (tab: 'detail' | 'ai', sym?: string) => {
+      if (sym) setSelectedSymbol(sym);
+      if (mobileMode) {
+        if (tab === 'ai') {
+          setMobileDetailOpen(false);
+          setMobileTab('ai');
+        } else {
+          setMobileDetailOpen(true);
+        }
+        return;
+      }
+      setRightTab(tab);
+      suppressAutoCollapseUntilRef.current = Date.now() + 650;
+      const next = await backend.setExpanded(true, windowState.sidebarCollapsed);
+      setWindowState(next);
+    },
+    [mobileMode, windowState.sidebarCollapsed]
+  );
+
+  const closeRightPane = useCallback(async () => {
+    const next = await backend.setExpanded(false, false);
+    setWindowState(next);
+  }, []);
+
+  const toggleLeftSidebar = useCallback(async () => {
+    if (!windowState.expanded) return;
+    const next = await backend.setSidebarCollapsed(!windowState.sidebarCollapsed);
+    setWindowState(next);
+  }, [windowState.expanded, windowState.sidebarCollapsed]);
+
+  // Watchlist & Transaction handlers
+  const handleAddWatchlist = async (item: WatchlistItem) => {
     const saved = await backend.addWatchlistItem(item);
     setAppState(saved);
     setSelectedSymbol(item.symbol);
-    showToast(`已添加 ${item.name}`);
-    if (openTxAfter) {
-      setTxDefaultItem(item);
-      setEditingTx(null);
-      setTxModalOpen(true);
-    }
+    showToast(`已添加 ${item.name} (${item.code})`);
   };
 
   const handleRemoveWatchlist = async (symbol: string) => {
     const saved = await backend.removeWatchlistItem(symbol);
     setAppState(saved);
-    if (selectedSymbol && normalizeSymbolKey(selectedSymbol) === normalizeSymbolKey(symbol)) {
-      setSelectedSymbol(saved.watchlist[0]?.symbol ?? null);
-    }
-    showToast('已移出自选');
+    showToast('已移除自选');
   };
 
-  const handleSaveTransaction = async (tx: Transaction, isEdit: boolean) => {
-    const saved = isEdit ? await backend.updateTransaction(tx) : await backend.addTransaction(tx);
+  const handleSaveTransaction = async (tx: Transaction) => {
+    const saved = tx.id ? await backend.updateTransaction(tx) : await backend.addTransaction(tx);
     setAppState(saved);
-    setSelectedSymbol(tx.symbol);
-    showToast(isEdit ? '流水已更新' : '已记账');
+    showToast(tx.id ? '流水已更新' : '交易流水已记录');
+  };
+
+  const handleDeleteTransaction = async (id: string) => {
+    const saved = await backend.deleteTransaction(id);
+    setAppState(saved);
+    showToast('流水已删除');
   };
 
   const handleLoadDemoTransactions = async () => {
     const saved = await backend.loadDemoTransactions();
     setAppState(saved);
-    showToast('已载入演示流水');
-  };
-
-  const handleToggleMiniMode = async (enabled: boolean) => {
-    const nextWin = await backend.setMiniMode(enabled);
-    setWindowState(nextWin);
-  };
-
-  const handleTogglePin = async () => {
-    const next = await backend.setAlwaysOnTop(!windowState.alwaysOnTop);
-    setWindowState(next);
-    showToast(next.alwaysOnTop ? '已置顶窗口' : '已取消置顶');
+    showToast('已导入示例持仓流水');
   };
 
   const handleExportJSON = async () => {
     const raw = await backend.exportStateJSON();
-    const blob = new Blob([raw], { type: 'application/json' });
+    const blob = new Blob([raw], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = `stockgo-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast('已导出备份');
+    showToast('已导出脱敏 JSON 备份（不含 API Key）');
+  };
+
+  // Unified Provider Actions
+  const handleSwitchProvider = async (profile: ProviderProfile) => {
+    setProviderSwitching(true);
+    try {
+      const st = await backend.selectProvider(profile);
+      setProviderStatus(st);
+      if (appState) {
+        const normalized: ProviderProfile =
+          profile.kind === 'acp' ? { ...profile, installed: true, args: [] } : profile;
+        const exists = appState.settings.providers.some((p) => p.id === normalized.id);
+        const providers = exists
+          ? appState.settings.providers.map((p) => (p.id === normalized.id ? normalized : p))
+          : [...appState.settings.providers, normalized];
+        await updateSettings({ providers, activeProviderId: normalized.id });
+      }
+      showToast(`已连接 ${profile.name}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '连接 Provider 失败';
+      showToast(msg);
+      throw err;
+    } finally {
+      setProviderSwitching(false);
+    }
+  };
+
+  const dispatchPrompt = useCallback(
+    async (
+      displayTitle: string,
+      promptText: string,
+      scope: PendingTurnMeta['scope'],
+      symbol: string,
+      systemContext = ''
+    ) => {
+      if (!activeProvider) {
+        showToast('请先在设置中配置 Provider');
+        setSettingsInitialTab('provider');
+        if (mobileMode) setMobileTab('settings');
+        else setSettingsOpen(true);
+        return;
+      }
+
+      const targetKey = symbol ? normalizeSymbolKey(symbol) : activeChatKey;
+      streamingTargetKeyRef.current = targetKey;
+
+      const now = new Date().toISOString();
+      pendingMetaRef.current = {
+        title: displayTitle,
+        scope,
+        symbol: symbol || selectedItem?.symbol || '',
+        prompt: promptText,
+        agentName: activeProvider.name,
+      };
+
+      const seedBase = Object.prototype.hasOwnProperty.call(chatTurnsByKey, targetKey)
+        ? chatTurnsByKey[targetKey]
+        : targetKey === activeChatKey
+          ? activeChatTurns
+          : [];
+
+      setChatTurnsByKey((map) => ({
+        ...map,
+        [targetKey]: [
+          ...(Object.prototype.hasOwnProperty.call(map, targetKey) ? map[targetKey] : seedBase),
+          {
+            id: crypto.randomUUID(),
+            role: 'user',
+            title: displayTitle,
+            content: promptText,
+            createdAt: now,
+          },
+          {
+            id: crypto.randomUUID(),
+            role: 'assistant',
+            content: '',
+            blocks: [],
+            agentName: activeProvider.name,
+            streaming: true,
+            createdAt: now,
+          },
+        ],
+      }));
+
+      try {
+        await backend.sendProviderPrompt(activeProvider, promptText, systemContext);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '发送失败';
+        pendingMetaRef.current = null;
+        updateTurnsForKey(targetKey, (prev) => finishAssistantTurn(prev, msg));
+        showToast(msg);
+      }
+    },
+    [
+      activeProvider,
+      activeChatKey,
+      activeChatTurns,
+      chatTurnsByKey,
+      selectedItem,
+      mobileMode,
+      showToast,
+      updateTurnsForKey,
+    ]
+  );
+
+  const buildSelectedContextSummary = useCallback(() => {
+    if (!selectedItem) return '';
+    const lines = [
+      `当前选中标的: ${selectedItem.name} (${selectedItem.symbol}, ${selectedItem.market})`,
+    ];
+    if (selectedQuote) {
+      lines.push(
+        `实时价: ${formatPrice(selectedQuote.price, selectedItem.assetType)} ${selectedQuote.currency} | 涨跌幅: ${formatPercent(selectedQuote.changePercent)}`
+      );
+    }
+    if (selectedPosition && selectedPosition.hasPosition) {
+      lines.push(
+        `持仓: ${selectedPosition.shares} 股 | 成本: ${formatPrice(selectedPosition.avgCost)} | 浮盈: ${formatMoney(selectedPosition.unrealizedPnl, selectedPosition.currency, { signed: true })} (${formatPercent(selectedPosition.unrealizedPnlPct)})`
+      );
+    }
+    return lines.join('\n');
+  }, [selectedItem, selectedQuote, selectedPosition]);
+
+  const handleQuickStockDiagnose = useCallback(async () => {
+    if (!selectedItem || !appState) return;
+    let bundle = detailData;
+    if (!bundle) {
+      try {
+        bundle = await fetchStockDetailBundle(selectedItem.symbol, selectedItem.market, 'daily');
+        setDetailData(bundle);
+      } catch {
+        bundle = null;
+      }
+    }
+    const prompt = buildStockDiagnosisPrompt({
+      item: selectedItem,
+      quote: selectedQuote,
+      position: selectedPosition,
+      transactions: selectedTransactions,
+      kline: bundle?.kline || [],
+      signals: bundle?.signals || [],
+      fundFlow: bundle?.fundFlowSummary || null,
+      mcpAttached: Boolean(activeProvider?.enableMarketTools),
+    });
+    await dispatchPrompt(`诊断 ${selectedItem.name}`, prompt, 'stock', selectedItem.symbol);
+  }, [
+    selectedItem,
+    appState,
+    detailData,
+    selectedQuote,
+    selectedPosition,
+    selectedTransactions,
+    activeProvider,
+    dispatchPrompt,
+  ]);
+
+  const handleQuickPortfolioReview = useCallback(async () => {
+    if (!appState) return;
+    const prompt = buildPortfolioReviewPrompt({
+      watchlist: appState.watchlist,
+      quotes,
+      summary,
+      mcpAttached: Boolean(activeProvider?.enableMarketTools),
+    });
+    await dispatchPrompt('持仓组合复盘', prompt, 'portfolio', '');
+  }, [appState, quotes, summary, activeProvider, dispatchPrompt]);
+
+  const handleQuickMarketBriefing = useCallback(async () => {
+    if (!appState) return;
+    const prompt = buildMarketBriefingPrompt({
+      indices,
+      watchlist: appState.watchlist,
+      quotes,
+      summary,
+      mcpAttached: Boolean(activeProvider?.enableMarketTools),
+    });
+    await dispatchPrompt('今日盘面速报', prompt, 'market', '');
+  }, [appState, indices, quotes, summary, activeProvider, dispatchPrompt]);
+
+  const handleSendChat = useCallback(
+    async (text: string, includeSelectedContext: boolean) => {
+      const ctx = includeSelectedContext ? buildSelectedContextSummary() : '';
+      await dispatchPrompt(
+        text.slice(0, 36),
+        text,
+        selectedItem ? 'stock' : 'chat',
+        selectedItem ? selectedItem.symbol : '',
+        ctx
+      );
+    },
+    [buildSelectedContextSummary, dispatchPrompt, selectedItem]
+  );
+
+  const handleNewSession = async () => {
+    setChatTurnsByKey((map) => ({ ...map, [activeChatKey]: [] }));
+    setPendingPermission(null);
+    const st = await backend.newProviderSession();
+    setProviderStatus(st);
   };
 
   if (!appState) {
     return (
-      <div className="app-shell" style={{ alignItems: 'center', justifyContent: 'center' }}>
-        <div className="empty-state">加载中...</div>
+      <div className="mg-shell" style={{ alignItems: 'center', justifyContent: 'center' }}>
+        <span style={{ color: 'var(--text-muted)', fontSize: 12.5 }}>正在加载 StockGo...</span>
       </div>
     );
   }
 
-  // --- Mini Always-on-Top Floating Card Mode (if externally toggled) ---
-  if (windowState.miniMode) {
+  // Mini Floating Always-On-Top Widget (Desktop)
+  if (!mobileMode && windowState.miniMode) {
     return (
-      <div className="app-shell">
-        <MiniWidgetView
-          indices={indices}
-          watchlist={appState.watchlist}
-          quotes={quotes}
-          summary={summary}
-          hideAmounts={appState.settings.hideAmounts}
-          alwaysOnTop={windowState.alwaysOnTop}
-          refreshing={quotesLoading}
-          onToggleHide={() => updateSettings({ hideAmounts: !appState.settings.hideAmounts })}
-          onTogglePin={handleTogglePin}
-          onRefresh={refreshQuotes}
-          onExpand={(sym) => {
-            if (sym) {
-              setSelectedSymbol(sym);
-              void backend.openInspector(sym, 'detail', '');
-            } else {
-              void handleToggleMiniMode(false);
-            }
-          }}
-          onClose={() => backend.closeWindow()}
-          onMinimise={() => backend.minimiseWindow()}
-        />
-      </div>
+      <MiniWidgetView
+        indices={indices}
+        watchlist={appState.watchlist}
+        quotes={quotes}
+        summary={summary}
+        hideAmounts={appState.settings.hideAmounts}
+        alwaysOnTop={windowState.alwaysOnTop}
+        refreshing={quotesLoading}
+        onToggleHide={() => void updateSettings({ hideAmounts: !appState.settings.hideAmounts })}
+        onTogglePin={async () => {
+          const next = await backend.setAlwaysOnTop(!windowState.alwaysOnTop);
+          setWindowState(next);
+        }}
+        onRefresh={refreshQuotes}
+        onExpand={async (sym?: string) => {
+          if (sym) {
+            setSelectedSymbol(sym);
+            await backend.setMiniMode(false);
+            const next = await backend.setExpanded(true, false);
+            setWindowState(next);
+            setRightTab('detail');
+          } else {
+            const next = await backend.setMiniMode(false);
+            setWindowState(next);
+          }
+        }}
+        onMinimise={() => void backend.minimiseWindow()}
+        onClose={() => void backend.closeWindow()}
+      />
     );
   }
 
-  // --- Phone-Screen Compact Main Window ---
-  return (
-    <div className="app-shell phone-shell">
-      {/* Slim Draggable Window Titlebar */}
-      <header
-        className="phone-topbar"
-        onDoubleClick={() => {
-          backend.toggleMaximiseWindow().then(setWindowState).catch(() => {});
-        }}
-      >
-        <TrafficLights
-          onClose={() => backend.closeWindow()}
-          onMinimise={() => backend.minimiseWindow()}
-          onMaximise={() => {
-            backend.toggleMaximiseWindow().then(setWindowState).catch(() => {});
-          }}
-        />
-
-        <span className="phone-brand">StockGo</span>
-
-        <div className="topbar-actions">
-          <button
-            type="button"
-            className={`chrome-icon-btn ${windowState.alwaysOnTop ? 'is-pinned' : ''}`}
-            onClick={handleTogglePin}
-            title={windowState.alwaysOnTop ? '取消置顶' : '窗口置顶'}
-          >
-            <Pin size={13} />
-          </button>
-
-          <button
-            type="button"
-            className="chrome-icon-btn"
-            onClick={() =>
-              updateSettings({
-                theme: appState.settings.theme === 'dark' ? 'light' : 'dark',
-              })
-            }
-            title="切换明暗主题"
-          >
-            {appState.settings.theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
-          </button>
-
-          <button
-            type="button"
-            className="chrome-icon-btn"
-            onClick={() => setSettingsOpen(true)}
-            title="设置与 ACP 状态"
-          >
-            <span
-              className={`acp-dot ${
-                acpStatus.busy ? 'is-busy' : acpStatus.connected ? 'is-online' : ''
-              }`}
-            />
-            <Settings size={13} />
-          </button>
-        </div>
-      </header>
-
-      {/* Reference-style Capsule Search Bar + Image Import Trigger */}
-      <div className="phone-search-row">
+  // Shared Watchlist Column Content: Zone ① Search + Image -> Zone ② Dropdown + List -> Zone ③ Simple Asset Card
+  const watchlistColumn = (
+    <>
+      {/* Zone ①: Search Input + Image Import Trigger */}
+      <div className="mg-sidebar-search">
         <div className="phone-search-box">
-          <Search size={15} className="phone-search-icon" />
+          <Search size={14} className="phone-search-icon" />
           <input
             ref={searchInputRef}
             className="phone-search-input"
@@ -468,39 +1023,17 @@ export function App() {
 
         <button
           type="button"
-          className="phone-image-btn"
+          className="mg-icon-btn"
+          style={{ width: 32, height: 32, flexShrink: 0 }}
           onClick={() => setImageImportOpen(true)}
           title="识图导入持仓或自选 (支持 Ctrl+V)"
         >
-          <Image size={19} strokeWidth={1.75} />
+          <Image size={16} strokeWidth={1.7} />
         </button>
       </div>
 
-      {/* Compact Market Index Strip */}
-      <IndexRibbon indices={indices} loading={quotesLoading} />
-
-      {/* Main Vertical Stack: Slim Collapsible Asset Strip + 3-Col Watchlist */}
-      <main className="phone-workspace">
-        <PortfolioHero
-          summary={summary}
-          watchlist={appState.watchlist}
-          fxRates={appState.settings.fxRates}
-          hideAmounts={appState.settings.hideAmounts}
-          collapsed={assetCollapsed}
-          onToggleCollapse={toggleAssetCollapsed}
-          onToggleHide={() => updateSettings({ hideAmounts: !appState.settings.hideAmounts })}
-          onAddTransaction={() => {
-            setTxDefaultItem(selectedItem || appState.watchlist[0] || null);
-            setEditingTx(null);
-            setTxModalOpen(true);
-          }}
-          onReviewPortfolioAI={() => {
-            void backend.openInspector(selectedSymbol || '', 'ai', '');
-          }}
-          onRefreshFX={handleRefreshFX}
-          fxRefreshing={fxRefreshing}
-        />
-
+      {/* Zone ②: Category Dropdown + Scrollable Watchlist */}
+      <div className="mg-sidebar-list">
         <WatchlistTable
           watchlist={appState.watchlist}
           customGroups={appState.settings.customGroups}
@@ -513,8 +1046,7 @@ export function App() {
           filterText={searchText}
           onRefresh={refreshQuotes}
           onSelect={(sym) => {
-            setSelectedSymbol(sym);
-            void backend.openInspector(sym, 'detail', '');
+            void openRightPane(!mobileMode && windowState.expanded && rightTab === 'ai' ? 'ai' : 'detail', sym);
           }}
           onOpenSearch={(kw) => openSearchModal(kw || '')}
           onAddTransactionFor={(item) => {
@@ -523,18 +1055,128 @@ export function App() {
             setTxModalOpen(true);
           }}
           onDiagnoseAI={(item) => {
-            setSelectedSymbol(item.symbol);
-            void backend.openInspector(item.symbol, 'ai', '');
+            void openRightPane('ai', item.symbol);
           }}
           onRemoveItem={handleRemoveWatchlist}
           onLoadDemoTransactions={handleLoadDemoTransactions}
         />
-      </main>
+      </div>
 
-      {/* Modals */}
+      {/* Zone ③: Ultra-Slim Total Market Value Card */}
+      <div className="mg-sidebar-asset">
+        <PortfolioHero
+          summary={summary}
+          watchlist={appState.watchlist}
+          fxRates={appState.settings.fxRates}
+          hideAmounts={appState.settings.hideAmounts}
+          collapsed={assetCollapsed}
+          onToggleCollapse={toggleAssetCollapsed}
+          onToggleHide={() => void updateSettings({ hideAmounts: !appState.settings.hideAmounts })}
+          onAddTransaction={() => {
+            setTxDefaultItem(selectedItem || appState.watchlist[0] || null);
+            setEditingTx(null);
+            setTxModalOpen(true);
+          }}
+          onReviewPortfolioAI={() => {
+            void openRightPane('ai');
+          }}
+          onRefreshFX={handleRefreshFX}
+          fxRefreshing={fxRefreshing}
+        />
+      </div>
+    </>
+  );
+
+  const aiPanelNode = (
+    <AIInsightPanel
+      providers={appState.settings.providers}
+      activeProvider={activeProvider}
+      providerStatus={providerStatus}
+      providerSwitching={providerSwitching}
+      selectedItem={selectedItem}
+      turns={activeChatTurns}
+      pendingPermission={pendingPermission}
+      savedInsights={appState.insights}
+      onQuickStockDiagnose={() => void handleQuickStockDiagnose()}
+      onQuickPortfolioReview={() => void handleQuickPortfolioReview()}
+      onQuickMarketBriefing={() => void handleQuickMarketBriefing()}
+      onSendMessage={(text, inc) => void handleSendChat(text, inc)}
+      onCancelPrompt={() => void backend.cancelProviderPrompt()}
+      onNewSession={() => void handleNewSession()}
+      onSwitchProvider={(p) => void handleSwitchProvider(p).catch(() => {})}
+      onOpenProviderSettings={() => {
+        setSettingsInitialTab('provider');
+        if (mobileMode) setMobileTab('settings');
+        else setSettingsOpen(true);
+      }}
+      onRespondPermission={(pid, oid, cancelled) => {
+        setPendingPermission(null);
+        void backend.respondProviderPermission(pid, oid, cancelled);
+      }}
+      onLoadInsight={(rec) => {
+        const key = rec.symbol ? normalizeSymbolKey(rec.symbol) : activeChatKey;
+        if (rec.symbol) {
+          const exists = appState.watchlist.find(
+            (w) => normalizeSymbolKey(w.symbol) === normalizeSymbolKey(rec.symbol)
+          );
+          if (exists) setSelectedSymbol(exists.symbol);
+        }
+        setChatTurnsByKey((map) => ({
+          ...map,
+          [key]: insightRecordsToTurns([rec]),
+        }));
+      }}
+      onDeleteInsight={async (id) => {
+        const saved = await backend.deleteInsight(id);
+        setAppState(saved);
+      }}
+    />
+  );
+
+  const detailPanelNode = (
+    <StockDetailPanel
+      item={selectedItem}
+      quote={selectedQuote}
+      position={selectedPosition}
+      transactions={selectedTransactions}
+      detail={detailData}
+      detailLoading={detailLoading}
+      chartMode={chartMode}
+      adjustMode={adjustMode}
+      hideAmounts={appState.settings.hideAmounts}
+      onChangeChartMode={setChartMode}
+      onChangeAdjustMode={setAdjustMode}
+      onAddTransaction={(item) => {
+        setTxDefaultItem(item);
+        setEditingTx(null);
+        setTxModalOpen(true);
+      }}
+      onEditTransaction={(tx) => {
+        setTxDefaultItem(selectedItem);
+        setEditingTx(tx);
+        setTxModalOpen(true);
+      }}
+      onDeleteTransaction={handleDeleteTransaction}
+      onDiagnoseAI={async (item) => {
+        setSelectedSymbol(item.symbol);
+        if (mobileMode) {
+          setMobileDetailOpen(false);
+          setMobileTab('ai');
+        } else {
+          setRightTab('ai');
+        }
+        await handleQuickStockDiagnose();
+      }}
+    />
+  );
+
+  const sharedModals = (
+    <>
       <ImageImportModal
         open={imageImportOpen}
-        acpConfig={appState.settings.acp}
+        providers={appState.settings.providers}
+        activeProviderId={appState.settings.activeProviderId}
+        visionProviderId={appState.settings.visionProviderId}
         customGroups={appState.settings.customGroups}
         initialFile={pastedImageFile}
         onClose={() => {
@@ -573,31 +1215,38 @@ export function App() {
         onSave={handleSaveTransaction}
       />
 
-      <SettingsModal
-        open={settingsOpen}
-        settings={appState.settings}
-        detectedEnv={detectedEnv}
-        acpStatus={acpStatus}
-        onClose={() => setSettingsOpen(false)}
-        onSaveSettings={async (next) => {
-          const saved = await backend.saveSettings(next);
-          setAppState(saved);
-        }}
-        onConnectACP={async (cfg) => {
-          const st = await backend.connectACP(cfg);
-          setAcpStatus(st);
-        }}
-        onDisconnectACP={async () => {
-          await backend.disconnectACP();
-          setAcpStatus(DEFAULT_ACP_STATUS);
-        }}
-        onRefreshFX={handleRefreshFX}
-        onExportJSON={handleExportJSON}
-        onImportJSON={async (raw) => {
-          const saved = await backend.importStateJSON(raw);
-          setAppState(saved);
-          showToast('备份已恢复');
-        }}
+      {!mobileMode && (
+        <SettingsModal
+          open={settingsOpen}
+          settings={appState.settings}
+          detectedEnv={detectedEnv}
+          providerStatus={providerStatus}
+          initialTab={settingsInitialTab}
+          updateState={updateState}
+          hasUpdate={hasUpdate}
+          onCheckUpdate={() => void checkUpdate(true)}
+          onClose={() => setSettingsOpen(false)}
+          onSaveSettings={async (next) => {
+            const saved = await backend.saveSettings(next);
+            setAppState(saved);
+          }}
+          onSelectProvider={handleSwitchProvider}
+          onRefreshFX={handleRefreshFX}
+          onExportJSON={handleExportJSON}
+          onImportJSON={async (raw) => {
+            const saved = await backend.importStateJSON(raw);
+            setAppState(saved);
+            showToast('备份已恢复');
+          }}
+        />
+      )}
+
+      <AboutDialog
+        open={aboutOpen}
+        update={updateState}
+        customManifestUrl={appState.settings.updateManifestUrl || ''}
+        onCheck={() => void checkUpdate(true)}
+        onClose={() => setAboutOpen(false)}
       />
 
       {toast && (
@@ -605,6 +1254,345 @@ export function App() {
           {toast}
         </div>
       )}
+    </>
+  );
+
+  // ==================== MOBILE 3-TAB SHELL ====================
+  if (mobileMode) {
+    return (
+      <div className="mg-shell">
+        <header className="mg-mobile-header">
+          <span className="mg-mobile-title">
+            {mobileTab === 'market' ? 'StockGo' : mobileTab === 'ai' ? 'AI 洞察' : '设置'}
+          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <button
+              type="button"
+              className="mg-icon-btn"
+              onClick={() =>
+                void updateSettings({ theme: appState.settings.theme === 'dark' ? 'light' : 'dark' })
+              }
+              title="切换深浅主题"
+            >
+              {appState.settings.theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+          </div>
+        </header>
+
+        <div className="mg-mobile-body">
+          {mobileTab === 'market' && (
+            <>
+              <div className="mg-mobile-ticker-bar">
+                <IndexRibbon indices={indices} loading={quotesLoading} variant="ticker" />
+              </div>
+              {watchlistColumn}
+            </>
+          )}
+          {mobileTab === 'ai' && aiPanelNode}
+          {mobileTab === 'settings' && (
+            <SettingsView
+              settings={appState.settings}
+              detectedEnv={detectedEnv}
+              providerStatus={providerStatus}
+              initialTab={settingsInitialTab}
+              updateState={updateState}
+              hasUpdate={hasUpdate}
+              onCheckUpdate={() => void checkUpdate(true)}
+              onSaveSettings={async (next) => {
+                const saved = await backend.saveSettings(next);
+                setAppState(saved);
+              }}
+              onSelectProvider={handleSwitchProvider}
+              onRefreshFX={handleRefreshFX}
+              onExportJSON={handleExportJSON}
+              onImportJSON={async (raw) => {
+                const saved = await backend.importStateJSON(raw);
+                setAppState(saved);
+                showToast('备份已恢复');
+              }}
+            />
+          )}
+        </div>
+
+        <nav className="mg-mobile-tabbar" aria-label="主导航">
+          <button
+            type="button"
+            className={`mg-mobile-tab ${mobileTab === 'market' ? 'is-active' : ''}`}
+            onClick={() => setMobileTab('market')}
+          >
+            <TrendingUp size={19} />
+            <span>行情</span>
+          </button>
+          <button
+            type="button"
+            className={`mg-mobile-tab ${mobileTab === 'ai' ? 'is-active' : ''}`}
+            onClick={() => setMobileTab('ai')}
+          >
+            <Sparkles size={19} />
+            <span>AI 洞察</span>
+          </button>
+          <button
+            type="button"
+            className={`mg-mobile-tab ${mobileTab === 'settings' ? 'is-active' : ''}`}
+            onClick={() => setMobileTab('settings')}
+          >
+            <Settings size={19} />
+            <span>设置</span>
+          </button>
+        </nav>
+
+        {/* Mobile Push Detail Page */}
+        {mobileDetailOpen && (
+          <div className="mg-push-page">
+            <header className="mg-mobile-header">
+              <button
+                type="button"
+                className="mg-icon-btn"
+                onClick={() => setMobileDetailOpen(false)}
+              >
+                <ChevronLeft size={18} />
+                <span>返回</span>
+              </button>
+              <span className="mg-mobile-title">{selectedItem?.name || '标的详情'}</span>
+              <button
+                type="button"
+                className="mg-icon-btn"
+                onClick={() => {
+                  setMobileDetailOpen(false);
+                  setMobileTab('ai');
+                }}
+                title="AI 洞察"
+              >
+                <Sparkles size={16} />
+              </button>
+            </header>
+            <div className="mg-mobile-body">{detailPanelNode}</div>
+          </div>
+        )}
+
+        {sharedModals}
+      </div>
+    );
+  }
+
+  // ==================== DESKTOP SINGLE-WINDOW ADAPTIVE SHELL (MARKGO LAYOUT) ====================
+  return (
+    <div
+      className={`mg-shell ${windowState.expanded ? 'is-expanded' : ''} ${
+        windowState.sidebarCollapsed ? 'is-sidebar-collapsed' : ''
+      }`}
+    >
+      {/* Ultra-Clean Top Titlebar: ① Window Controls (Sidebar / Mini / Pin) | ② Full-Width Rolling Index Ticker | Traffic Lights */}
+      <header className="mg-titlebar drag-region">
+        <div className="mg-titlebar-left">
+          <button
+            type="button"
+            className={`mg-icon-btn ${
+              windowState.expanded && windowState.sidebarCollapsed ? 'is-active' : ''
+            }`}
+            onClick={() => {
+              if (!windowState.expanded) {
+                void openRightPane('detail');
+              } else {
+                void toggleLeftSidebar();
+              }
+            }}
+            title={
+              !windowState.expanded
+                ? '展开右侧行情/AI 面板'
+                : windowState.sidebarCollapsed
+                  ? '展开左侧自选栏'
+                  : '折叠左侧自选栏（全宽阅读）'
+            }
+          >
+            <PanelLeft size={15} />
+          </button>
+          <button
+            type="button"
+            className="mg-icon-btn"
+            onClick={async () => {
+              const next = await backend.setMiniMode(true);
+              setWindowState(next);
+            }}
+            title="迷你置顶小窗"
+          >
+            <Minimize2 size={13.5} />
+          </button>
+          <button
+            type="button"
+            className={`mg-icon-btn ${windowState.alwaysOnTop ? 'is-active' : ''}`}
+            onClick={async () => {
+              const next = await backend.setAlwaysOnTop(!windowState.alwaysOnTop);
+              setWindowState(next);
+            }}
+            title={windowState.alwaysOnTop ? '取消窗口置顶' : '窗口置顶'}
+          >
+            <Pin size={13.5} />
+          </button>
+        </div>
+
+        <div className="mg-titlebar-ticker">
+          <IndexRibbon indices={indices} loading={quotesLoading} variant="ticker" />
+        </div>
+
+        <div className="mg-titlebar-right">
+          <TrafficLights
+            onClose={() => void backend.closeWindow()}
+            onMinimise={() => void backend.minimiseWindow()}
+            onMaximise={async () => {
+              const next = await backend.toggleMaximiseWindow();
+              setWindowState(next);
+            }}
+          />
+        </div>
+      </header>
+
+      {/* Main Split Workspace */}
+      <div className="mg-workspace">
+        {/* Left Sidebar: ① Search+Image -> ② Dropdown+Watchlist -> ③ Asset Card -> ④ App Actions */}
+        <aside className="mg-left-pane">
+          {watchlistColumn}
+
+          {/* Zone ④: Clean App Actions (Settings / Theme / About / AI Insight) */}
+          <div className="mg-sidebar-foot">
+            <button
+              type="button"
+              className="mg-icon-btn"
+              onClick={() => {
+                setSettingsInitialTab('appearance');
+                setSettingsOpen(true);
+              }}
+              title="设置"
+            >
+              <Settings size={14} />
+            </button>
+            <button
+              type="button"
+              className="mg-icon-btn"
+              onClick={() =>
+                void updateSettings({ theme: appState.settings.theme === 'dark' ? 'light' : 'dark' })
+              }
+              title="切换深浅主题"
+            >
+              {appState.settings.theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+            </button>
+            <button
+              type="button"
+              className="mg-icon-btn mg-has-badge"
+              onClick={() => setAboutOpen(true)}
+              title={hasUpdate ? `发现新版本 v${updateState.result?.latest}` : '关于与更新'}
+            >
+              <Info size={14} />
+              {hasUpdate && <span className="mg-update-dot" />}
+            </button>
+
+            <span className="mg-foot-grow" />
+
+            <button
+              type="button"
+              className={`mg-icon-btn ${windowState.expanded && rightTab === 'ai' ? 'is-active' : ''}`}
+              onClick={() => void openRightPane('ai')}
+              title="打开 AI 洞察"
+            >
+              <Sparkles size={14} />
+            </button>
+          </div>
+        </aside>
+
+        {/* Right Detail / AI Workspace */}
+        {windowState.expanded && (
+          <section className="mg-right-pane">
+            {/* Aligned Sub-Toolbar matching MarkGo's Editor Toolbar */}
+            <div className="mg-right-toolbar">
+              <SegmentedControl
+                value={rightTab}
+                options={[
+                  { value: 'detail', label: '行情详情', icon: <Activity size={12} /> },
+                  { value: 'ai', label: 'AI 洞察', icon: <Sparkles size={12} /> },
+                ]}
+                onChange={(v) => setRightTab(v)}
+              />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                {selectedItem && (
+                  <span className="mg-right-stock-chip num">
+                    {selectedItem.name} · {selectedItem.code}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="mg-icon-btn"
+                  onClick={() => void closeRightPane()}
+                  title="收起右侧面板"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+
+            <div className="mg-right-content">
+              {rightTab === 'detail' ? detailPanelNode : aiPanelNode}
+            </div>
+
+            {/* Aligned Bottom Status Bar matching Zone ④ height */}
+            <footer className="mg-right-statusbar">
+              <div className="mg-status-group">
+                {windowState.sidebarCollapsed && (
+                  <button
+                    type="button"
+                    className="mg-status-btn"
+                    onClick={() => {
+                      setSettingsInitialTab('appearance');
+                      setSettingsOpen(true);
+                    }}
+                    title="设置"
+                  >
+                    <Settings size={12.5} />
+                  </button>
+                )}
+                <span className="mg-status-item num">
+                  {quotesLoading ? '行情更新中...' : lastQuoteAt ? `行情 ${lastQuoteAt}` : '等待行情'}
+                </span>
+                <button
+                  type="button"
+                  className="mg-status-btn num"
+                  onClick={() => void handleRefreshFX()}
+                  title="点击刷新实时汇率"
+                >
+                  USD {appState.settings.fxRates.USD.toFixed(2)} · HKD {appState.settings.fxRates.HKD.toFixed(2)}
+                </button>
+              </div>
+
+              <div className="mg-status-group">
+                <button
+                  type="button"
+                  className="mg-status-btn"
+                  onClick={() => {
+                    setSettingsInitialTab('provider');
+                    setSettingsOpen(true);
+                  }}
+                  title="配置 AI Provider"
+                >
+                  <span
+                    className={`mg-dot ${
+                      providerStatus.busy
+                        ? 'is-busy'
+                        : providerStatus.connected ||
+                            (activeProvider && activeProvider.kind !== 'acp' && activeProvider.apiKey)
+                          ? 'is-online'
+                          : providerStatus.lastError
+                            ? 'is-error'
+                            : ''
+                    }`}
+                  />
+                  <span>{activeProvider ? activeProvider.name : '未配置 Provider'}</span>
+                </button>
+              </div>
+            </footer>
+          </section>
+        )}
+      </div>
+
+      {sharedModals}
     </div>
   );
 }

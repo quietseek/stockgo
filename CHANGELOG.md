@@ -2,6 +2,36 @@
 
 每个版本发布时，GitHub Release 的说明取自本文件对应版本的小节，按「修复问题、新增功能、优化改进、下载地址」组织，没有内容的小节不写。发版前请先在这里补充内容。
 
+## v0.2.0
+
+<!-- 亮点：单窗自适应工作台、本地 ACP + 云端 API 统一供应商体系、lightweight-charts 专业盘面图表与应用内在线更新 -->
+
+### 修复问题
+
+- **修复 Codex ACP 一直显示「连接中…」的问题**：单行 `npx -y <pkg>` 预置命令现优先解析全局 CLI 或经过完整性校验的本地 `_npx` 缓存入口直连 `node.exe` 启动，避免每次连接触发联网重检与大体积二进制包下载阻塞。
+- **修复 ACP 连接中断与降级会话隐患**：在子进程启动后立即登记进程句柄与连接代次，确保断开、重连或退出应用时立刻清理进程树不再残留孤儿 `npx` 进程；无 MCP 降级 `NewSession` 改用独立超时上下文，避免复用已过期 context 导致失败。
+
+### 新增功能
+
+- **统一 AI 供应商管理（本地 ACP + 云端 API）**：支持 OpenAI 兼容 / Anthropic / Gemini 云端 HTTP API 与本地 ACP Agent 统一管理与一键切换，支持单独指定识图 Provider，API Key 经系统钥匙串安全加密存储并在 JSON 备份导出时自动脱敏。
+- **专业行情图表与深度盘面数据**：图表升级为 `lightweight-charts`，支持主图 MA / BOLL 叠加、副图 MACD / KDJ / RSI 切换及交易流水打点；详情面板新增五档盘口、筹码分布 (CYQ)、主力资金流向与大单占比、基金档案与业绩、技术信号、盘口异动与分红派息明细。
+- **应用内在线更新**：新增「关于」弹窗与 6 小时缓存的在线更新检测，支持 Windows / macOS / Linux (deb) 一键下载安装与自动重启。
+
+### 优化改进
+
+- **单窗自适应工作台重构**：将原独立检视窗整合为单窗口自适应展开 / 收起工作台，优化设置中心与按标的绑定的 AI 洞察对话体验，并兼容窄屏视图。
+- **一键预置本地 ACP Agent**：内置 Claude Code、Codex、Gemini CLI、OpenCode、Qwen Code、GitHub Copilot、Goose 等单行命令预设，支持零配置自动挂载 `stock-sdk` 行情工具。
+
+### 下载地址
+
+| 系统 | 安装包 |
+| --- | --- |
+| macOS（Apple 芯片与 Intel 通用） | [StockGo-0.2.0-mac-universal.dmg](https://github.com/quietseek/stockgo/releases/download/v0.2.0/StockGo-0.2.0-mac-universal.dmg) |
+| Windows 10 / 11 | [StockGo-0.2.0-win-x64-setup.exe](https://github.com/quietseek/stockgo/releases/download/v0.2.0/StockGo-0.2.0-win-x64-setup.exe) |
+| Linux（Debian / Ubuntu） | [StockGo-0.2.0-linux-amd64.deb](https://github.com/quietseek/stockgo/releases/download/v0.2.0/StockGo-0.2.0-linux-amd64.deb) |
+
+> Windows 需要 WebView2 运行时（系统通常已自带，安装程序会自动补装）；Linux 需要 GTK 4 与 WebKitGTK 6.0（Ubuntu 24.04+ / Debian 13+）。
+
 ## v0.1.0
 
 <!-- 亮点：首个多平台桌面发布版，支持 iTab 风格双形态看板、多市场实时行情与 ACP AI 洞察 -->
