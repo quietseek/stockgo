@@ -40,14 +40,17 @@ export function isWailsRuntime(): boolean {
   if (typeof window === 'undefined') return false;
   const w = window as unknown as {
     _wails?: { environment?: { OS?: string } };
+    wails?: unknown;
     chrome?: { webview?: unknown };
     webkit?: { messageHandlers?: { external?: unknown } };
   };
   return Boolean(
     w._wails?.environment?.OS ||
+      w.wails ||
       w.chrome?.webview ||
       w.webkit?.messageHandlers?.external ||
-      window.location.protocol === 'wails:'
+      window.location.protocol === 'wails:' ||
+      window.location.hostname === 'wails.localhost'
   );
 }
 
@@ -56,8 +59,13 @@ export function isMobilePlatform(): boolean {
   const w = window as unknown as { _wails?: { environment?: { OS?: string } } };
   const os = (w._wails?.environment?.OS || '').toLowerCase();
   if (os === 'ios' || os === 'android') return true;
-  if (typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
-    return true;
+  if (typeof navigator !== 'undefined') {
+    if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
+      return true;
+    }
+    if (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) {
+      return true;
+    }
   }
   return false;
 }

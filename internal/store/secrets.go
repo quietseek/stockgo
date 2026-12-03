@@ -6,8 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"strings"
-
-	"github.com/zalando/go-keyring"
 )
 
 // SecretBox encrypts sensitive fields (such as Provider API keys) before writing state to disk.
@@ -32,25 +30,15 @@ func (plainBox) Open(s string) string {
 	return s
 }
 
-// keyringBox encrypts secrets with AES-GCM using a 32-byte key stored in the OS keyring
-// (macOS Keychain / Windows Credential Manager / Linux Secret Service).
-type keyringBox struct {
+// aesGCMBox encrypts secrets with AES-256-GCM using a 32-byte key held in OS secure storage
+// (desktop Keychain/Credential Manager/Secret Service, or iOS Keychain / Android Keystore).
+type aesGCMBox struct {
 	aead cipher.AEAD
 }
 
-// NewKeyringBox returns a SecretBox backed by the OS keyring, falling back gracefully to PlainBox.
-func NewKeyringBox(service string) SecretBox {
-	const user = "stockgo-secrets-key"
-	encoded, err := keyring.Get(service, user)
-	key, decodeErr := base64.StdEncoding.DecodeString(encoded)
-	if err != nil || decodeErr != nil || len(key) != 32 {
-		key = make([]byte, 32)
-		if _, err := rand.Read(key); err != nil {
-			return plainBox{}
-		}
-		if keyring.Set(service, user, base64.StdEncoding.EncodeToString(key)) != nil {
-			return plainBox{}
-		}
+func newAESGCMBox(key []byte) SecretBox {
+	if len(key) != 32 {
+		return plainBox{}
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -60,10 +48,10 @@ func NewKeyringBox(service string) SecretBox {
 	if err != nil {
 		return plainBox{}
 	}
-	return &keyringBox{aead: aead}
+	return &aesGCMBox{aead: aead}
 }
 
-func (b *keyringBox) Seal(secret string) string {
+func (b *aesGCMBox) Seal(secret string) string {
 	if secret == "" {
 		return ""
 	}
@@ -77,7 +65,7 @@ func (b *keyringBox) Seal(secret string) string {
 	return secretPrefix + base64.StdEncoding.EncodeToString(b.aead.Seal(nonce, nonce, []byte(secret), nil))
 }
 
-func (b *keyringBox) Open(stored string) string {
+func (b *aesGCMBox) Open(stored string) string {
 	if !strings.HasPrefix(stored, secretPrefix) {
 		return stored
 	}

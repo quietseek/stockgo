@@ -13,9 +13,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0-dev</string>
+    <string>0.2.0-dev</string>
     <key>CFBundleVersion</key>
-    <string>0.1.0</string>
+    <string>0.2.0</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>MinimumOSVersion</key>
@@ -55,7 +55,10 @@
     
     
     <key>CFBundleGetInfoString</key>
-    <string>iTab 风格自选股收益看板与 ACP AI 洞察桌面应用</string>
+    <string>跨市场自选股收益看板与 AI 洞察应用</string>
+
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>StockGo 需要访问您的相册，以便选择券商持仓或交割单截图进行 AI 识别导入。</string>
     
 </dict>
 </plist>

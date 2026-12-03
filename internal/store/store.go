@@ -44,11 +44,7 @@ func NewPortfolioService(customPath string) (*PortfolioService, error) {
 	var box SecretBox
 	path := customPath
 	if path == "" {
-		cfgDir, err := os.UserConfigDir()
-		if err != nil {
-			cfgDir = "."
-		}
-		path = filepath.Join(cfgDir, "StockGo", "state.json")
+		path = filepath.Join(defaultDataDir(), "state.json")
 		box = NewKeyringBox("StockGo")
 	} else {
 		box = PlainBox()

@@ -19,12 +19,17 @@ if (tagArg && tagArg.replace(/^v/, '') !== expected) {
 }
 
 const checks = [
-  ['build/config.yml', /^\s*version:\s*"([^"]+)"/m],
+  ['build/config.yml', /^info:[\s\S]*?^\s*version:\s*"([^"]+)"/m],
+  ['build/config.yml', /^ios:[\s\S]*?^\s*version:\s*"([^"]+)"/m],
   ['frontend/package.json', /"version"\s*:\s*"([^"]+)"/],
   ['build/linux/nfpm/nfpm.yaml', /^version:\s*"([^"]+)"/m],
   ['build/darwin/Info.plist', /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/],
   ['build/darwin/Info.plist', /<key>CFBundleVersion<\/key>\s*<string>([^<]+)<\/string>/],
   ['build/darwin/Info.dev.plist', /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/],
+  ['build/ios/Info.plist', /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/],
+  ['build/ios/Info.plist', /<key>CFBundleVersion<\/key>\s*<string>([^<]+)<\/string>/],
+  ['build/ios/Info.dev.plist', /<key>CFBundleVersion<\/key>\s*<string>([^<]+)<\/string>/],
+  ['build/android/app/build.gradle', /^\s*versionName\s+"([^"]+)"/m],
   ['build/windows/info.json', /"file_version"\s*:\s*"([^"]+)"/],
   ['build/windows/info.json', /"ProductVersion"\s*:\s*"([^"]+)"/],
   ['build/windows/nsis/wails_tools.nsh', /!define INFO_PRODUCTVERSION "([^"]+)"/],

@@ -45,9 +45,9 @@ func main() {
 	proxySvc := proxy.NewProxyService()
 	updateSvc := appupdate.NewService(appName, Version)
 
-	app := application.New(application.Options{
+	opts := application.Options{
 		Name:        appName,
-		Description: "跨市场自选股收益看板与 AI 洞察桌面应用",
+		Description: "跨市场自选股收益看板与 AI 洞察应用",
 		Icon:        appIcon,
 		Services: []application.Service{
 			application.NewService(portfolioSvc),
@@ -59,39 +59,21 @@ func main() {
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
 		},
-		Mac: application.MacOptions{
-			ApplicationShouldTerminateAfterLastWindowClosed: true,
-		},
-		Linux: application.LinuxOptions{
-			ProgramName: "stockgo",
-		},
 		OnShutdown: func() {
 			providerSvc.Shutdown()
 		},
 		PostShutdown: updateSvc.RelaunchIfRequested,
-	})
+	}
+	configurePlatformAppOptions(&opts)
+
+	app := application.New(opts)
 
 	portfolioSvc.BindApp(app)
 	providerSvc.BindApp(app)
 	windowSvc.BindApp(app)
 	updateSvc.BindApp(app)
 
-	mainWindow := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name:      "main",
-		Title:     "StockGo",
-		Width:     420,
-		Height:    748,
-		MinWidth:  360,
-		MinHeight: 540,
-		Frameless: true,
-		Mac: application.MacWindow{
-			InvisibleTitleBarHeight: 40,
-			Backdrop:                application.MacBackdropTranslucent,
-			TitleBar:                application.MacTitleBarHiddenInset,
-		},
-		BackgroundColour: application.NewRGB(27, 28, 31),
-		URL:              "/",
-	})
+	mainWindow := createMainWindow(app)
 
 	windowSvc.BindWindow(mainWindow)
 
