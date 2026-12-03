@@ -426,7 +426,7 @@ export const backend = {
 
   async sendProviderPrompt(profile: ProviderProfile, prompt: string, systemContext = ''): Promise<void> {
     if (!isWailsRuntime()) {
-      throw new Error('请在桌面或移动端应用内发送 AI 洞察请求');
+      throw new Error('请在桌面或移动端应用内发送分析请求');
     }
     await ProviderBinding.SendPrompt(profile as unknown as GoProviderProfile, prompt, systemContext);
   },

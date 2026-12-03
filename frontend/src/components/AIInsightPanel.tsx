@@ -217,7 +217,7 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
       {showHistory ? (
         <div className="mg-ai-scroll">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <strong style={{ fontSize: 12.5 }}>历史洞察 ({filteredInsights.length})</strong>
+            <strong style={{ fontSize: 12.5 }}>历史分析 ({filteredInsights.length})</strong>
             <div style={{ display: 'flex', gap: 4 }}>
               {selectedItem && (
                 <button
@@ -240,11 +240,7 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
 
           {filteredInsights.length === 0 ? (
             <div className="mg-ai-empty">
-              <div className="mg-ai-empty-tip">
-                {historyFilter === 'current' && selectedItem
-                  ? `暂无 ${selectedItem.name} 的历史洞察记录`
-                  : '暂无历史洞察归档'}
-              </div>
+              <div className="mg-ai-empty-tip">暂无记录</div>
             </div>
           ) : (
             <div className="mg-provider-list">
@@ -297,11 +293,11 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
           {turns.length === 0 ? (
             <div className="mg-ai-empty">
               <Sparkles size={26} strokeWidth={1.4} className="mg-ai-empty-icon" />
-              <div className="mg-ai-empty-tip">
-                {selectedItem
-                  ? `尚未对「${selectedItem.name} (${selectedItem.code})」生成洞察，点击下方快捷指令或直接提问。`
-                  : '选择快捷分析指令或直接输入投研问题，系统将结合实时行情与持仓流水流式作答。'}
-              </div>
+              {selectedItem && (
+                <div className="mg-ai-empty-tip">
+                  {selectedItem.name} · {selectedItem.code}
+                </div>
+              )}
 
               <div className="mg-pill-actions">
                 {selectedItem && (
@@ -364,7 +360,7 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
                         </div>
                       ) : turn.streaming ? (
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)' }}>
-                          <Loader2 size={13} className="spin" /> 思考与拉取行情中...
+                          <Loader2 size={13} className="spin" /> 分析中...
                         </div>
                       ) : null}
                       {turn.error && (
@@ -415,11 +411,7 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
           <textarea
             ref={textareaRef}
             rows={2}
-            placeholder={
-              selectedItem
-                ? `向 ${activeProvider?.name || 'AI'} 提问，如分析 ${selectedItem.name} 的支撑位与仓位建议...`
-                : `向 ${activeProvider?.name || 'AI'} 提问或输入分析指令...`
-            }
+            placeholder={selectedItem ? `问问 ${selectedItem.name}...` : '输入问题...'}
             value={input}
             onChange={(e) => {
               setInput(e.target.value);

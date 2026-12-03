@@ -322,7 +322,7 @@ export const ImageImportModal: React.FC<ImageImportModalProps> = ({
             <Sparkles size={15} style={{ color: 'var(--accent-text)' }} />
             <span className="modal-title">AI 识图导入</span>
           </div>
-          <button className="icon-action" onClick={onClose}>
+          <button type="button" className="icon-action mg-sheet-close" onClick={onClose} title="关闭">
             <X size={16} />
           </button>
         </div>
@@ -445,23 +445,25 @@ export const ImageImportModal: React.FC<ImageImportModalProps> = ({
                   <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                     {extracting ? (
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--accent-text)' }}>
-                        <Loader2 size={13} className="spin" /> ACP 识别中...
+                        <Loader2 size={13} className="spin" /> AI 识别中...
                       </span>
                     ) : resolving ? (
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--accent-text)' }}>
                         <Loader2 size={13} className="spin" /> 校准代码中...
                       </span>
                     ) : (
-                      <span>识别到 {rows.length} 条 · Ctrl+V 替换截图</span>
+                      <span>识别到 {rows.length} 条</span>
                     )}
                   </div>
                 </div>
                 <span className="btn btn-sm">换图</span>
               </>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, color: 'var(--text-secondary)' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, color: 'var(--text-secondary)', textAlign: 'center' }}>
                 <ImagePlus size={22} style={{ color: 'var(--accent-text)' }} />
-                <span style={{ fontSize: 12.5, fontWeight: 600 }}>Ctrl+V 粘贴截图 / 拖拽 / 点击选图</span>
+                <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+                  {mobile ? '点击选图' : '粘贴 / 拖拽 / 点击选图'}
+                </span>
               </div>
             )}
           </div>
@@ -547,21 +549,21 @@ export const ImageImportModal: React.FC<ImageImportModalProps> = ({
                       onChange={(e) => updateRow(r.uid, { symbol: e.target.value })}
                     />
 
-                    <select
-                      className="select"
-                      style={{ height: 26, fontSize: 11.5, padding: '0 5px' }}
+                    <Select
+                      className="mg-select-compact"
                       value={watchOnly ? 'watch' : r.txType}
                       disabled={watchOnly}
-                      onChange={(e) =>
-                        updateRow(r.uid, { txType: e.target.value as EditableImportRow['txType'] })
+                      options={[
+                        { value: 'buy', label: '买入' },
+                        { value: 'sell', label: '卖出' },
+                        { value: 'dividend', label: '分红' },
+                        { value: 'fee', label: '税费' },
+                        { value: 'watch', label: '自选' },
+                      ]}
+                      onChange={(v) =>
+                        updateRow(r.uid, { txType: v as EditableImportRow['txType'] })
                       }
-                    >
-                      <option value="buy">买入</option>
-                      <option value="sell">卖出</option>
-                      <option value="dividend">分红</option>
-                      <option value="fee">税费</option>
-                      <option value="watch">自选</option>
-                    </select>
+                    />
 
                     <input
                       type="number"

@@ -157,6 +157,7 @@ export function App() {
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('appearance');
+  const [mobileSettingsSection, setMobileSettingsSection] = useState<SettingsTab | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState>({ checking: false });
 
@@ -773,8 +774,12 @@ export function App() {
       if (!activeProvider) {
         showToast('请先在设置中配置 Provider');
         setSettingsInitialTab('provider');
-        if (mobileMode) setMobileTab('settings');
-        else setSettingsOpen(true);
+        if (mobileMode) {
+          setMobileSettingsSection('provider');
+          setMobileTab('settings');
+        } else {
+          setSettingsOpen(true);
+        }
         return;
       }
 
@@ -1106,8 +1111,12 @@ export function App() {
       onSwitchProvider={(p) => void handleSwitchProvider(p).catch(() => {})}
       onOpenProviderSettings={() => {
         setSettingsInitialTab('provider');
-        if (mobileMode) setMobileTab('settings');
-        else setSettingsOpen(true);
+        if (mobileMode) {
+          setMobileSettingsSection('provider');
+          setMobileTab('settings');
+        } else {
+          setSettingsOpen(true);
+        }
       }}
       onRespondPermission={(pid, oid, cancelled) => {
         setPendingPermission(null);
@@ -1263,7 +1272,7 @@ export function App() {
       <div className="mg-shell">
         <header className="mg-mobile-header">
           <span className="mg-mobile-title">
-            {mobileTab === 'market' ? 'StockGo' : mobileTab === 'ai' ? 'AI 洞察' : '设置'}
+            {mobileTab === 'market' ? 'StockGo' : mobileTab === 'ai' ? '分析' : '设置'}
           </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
             <button
@@ -1295,6 +1304,8 @@ export function App() {
               detectedEnv={detectedEnv}
               providerStatus={providerStatus}
               initialTab={settingsInitialTab}
+              mobileLayout
+              mobileInitialSection={mobileSettingsSection}
               updateState={updateState}
               hasUpdate={hasUpdate}
               onCheckUpdate={() => void checkUpdate(true)}
@@ -1329,12 +1340,15 @@ export function App() {
             onClick={() => setMobileTab('ai')}
           >
             <Sparkles size={19} />
-            <span>AI 洞察</span>
+            <span>分析</span>
           </button>
           <button
             type="button"
             className={`mg-mobile-tab ${mobileTab === 'settings' ? 'is-active' : ''}`}
-            onClick={() => setMobileTab('settings')}
+            onClick={() => {
+              setMobileSettingsSection(null);
+              setMobileTab('settings');
+            }}
           >
             <Settings size={19} />
             <span>设置</span>
@@ -1361,7 +1375,7 @@ export function App() {
                   setMobileDetailOpen(false);
                   setMobileTab('ai');
                 }}
-                title="AI 洞察"
+                title="分析"
               >
                 <Sparkles size={16} />
               </button>
@@ -1492,7 +1506,7 @@ export function App() {
               type="button"
               className={`mg-icon-btn ${windowState.expanded && rightTab === 'ai' ? 'is-active' : ''}`}
               onClick={() => void openRightPane('ai')}
-              title="打开 AI 洞察"
+              title="打开分析"
             >
               <Sparkles size={14} />
             </button>
@@ -1508,7 +1522,7 @@ export function App() {
                 value={rightTab}
                 options={[
                   { value: 'detail', label: '行情详情', icon: <Activity size={12} /> },
-                  { value: 'ai', label: 'AI 洞察', icon: <Sparkles size={12} /> },
+                  { value: 'ai', label: '分析', icon: <Sparkles size={12} /> },
                 ]}
                 onChange={(v) => setRightTab(v)}
               />

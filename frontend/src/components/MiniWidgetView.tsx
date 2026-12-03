@@ -110,7 +110,7 @@ export const MiniWidgetView: React.FC<MiniWidgetViewProps> = ({
               key={item.symbol}
               className="mini-row"
               onClick={() => onExpand(item.symbol)}
-              title="点击展开查看详情与 AI 洞察"
+              title="点击展开查看详情与分析"
             >
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>

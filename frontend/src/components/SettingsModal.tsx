@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Cpu,
   Database,
   Download,
@@ -124,6 +126,8 @@ export interface SettingsViewProps {
   detectedEnv: DetectedEnvironment | null;
   providerStatus: ProviderStatus;
   initialTab?: SettingsTab;
+  mobileLayout?: boolean;
+  mobileInitialSection?: SettingsTab | null;
   updateState: UpdateState;
   hasUpdate?: boolean;
   onCheckUpdate: () => void;
@@ -138,6 +142,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   providerStatus,
   initialTab = 'appearance',
+  mobileLayout = false,
+  mobileInitialSection = null,
   updateState,
   hasUpdate = false,
   onCheckUpdate,
@@ -148,7 +154,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onImportJSON,
 }) => {
   const mobile = isMobilePlatform();
+  const useVerticalNav = mobileLayout || mobile;
   const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [mobileSection, setMobileSection] = useState<SettingsTab | null>(mobileInitialSection);
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [expandedCardId, setExpandedCardId] = useState<string | null>(null);
   const [connectingId, setConnectingId] = useState<string | null>(null);
@@ -163,6 +171,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    setMobileSection(mobileInitialSection);
+    if (mobileInitialSection) {
+      setTab(mobileInitialSection);
+    }
+  }, [mobileInitialSection]);
 
   useEffect(() => {
     const incomingJson = JSON.stringify(settings);
@@ -456,38 +471,111 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     return agent.installed ? <span className="mg-int-badge">已安装</span> : null;
   };
 
+  const activeSection: SettingsTab = useVerticalNav ? (mobileSection ?? tab) : tab;
+  const activeTabMeta = TABS.find((t) => t.key === activeSection) ?? TABS[0];
+
+  const activeProviderSummary = useMemo(() => {
+    const pool = mobile ? cloudProviders : draft.providers;
+    const active = pool.find((p) => p.id === draft.activeProviderId) || pool[0];
+    return active?.name || '未配置';
+  }, [mobile, cloudProviders, draft.providers, draft.activeProviderId]);
+
+  const mobileSummaries: Record<SettingsTab, string> = {
+    appearance: `${draft.theme === 'dark' ? '深色' : '浅色'} · ${draft.colorScheme === 'cn' ? '红涨绿跌' : '绿涨红跌'}`,
+    market: `每 ${draft.refreshIntervalSec || 10} 秒 · $${draft.fxRates.USD.toFixed(2)}`,
+    provider: activeProviderSummary,
+    data: '导入 / 导出',
+    about: hasUpdate && updateState.result?.latest ? `新版本 v${updateState.result.latest}` : '版本与更新',
+  };
+
+  if (useVerticalNav && mobileSection === null) {
+    const primaryTabs = TABS.filter((t) => t.key === 'appearance' || t.key === 'market' || t.key === 'provider');
+    const secondaryTabs = TABS.filter((t) => t.key === 'data' || t.key === 'about');
+
+    const renderGroup = (title: string, items: typeof TABS) => (
+      <div className="mg-msettings-section">
+        <div className="mg-msettings-group-title">{title}</div>
+        <div className="mg-msettings-group">
+          {items.map(({ key, label, Icon }) => (
+            <button
+              key={key}
+              type="button"
+              className="mg-msettings-row"
+              onClick={() => {
+                setTab(key);
+                setMobileSection(key);
+                setNotice(null);
+              }}
+            >
+              <span className="mg-msettings-icon">
+                <Icon size={16} />
+              </span>
+              <span className="mg-msettings-label">{label}</span>
+              <span className="mg-msettings-value">
+                {key === 'about' && hasUpdate && <span className="mg-update-dot" />}
+                <span>{mobileSummaries[key]}</span>
+              </span>
+              <ChevronRight size={15} className="mg-msettings-chevron" />
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+
+    return (
+      <div className="mg-msettings-list">
+        {renderGroup('偏好与服务', primaryTabs)}
+        {renderGroup('数据与应用', secondaryTabs)}
+      </div>
+    );
+  }
+
   return (
-    <div className="mg-settings-shell">
-      <nav className="mg-settings-nav" aria-label="设置分组">
-        {TABS.map(({ key, label, Icon }) => (
+    <div className={`mg-settings-shell ${useVerticalNav ? 'is-mobile-subpage' : ''}`}>
+      {useVerticalNav ? (
+        <div className="mg-msettings-subbar">
           <button
-            key={key}
             type="button"
-            className={`mg-settings-nav-btn ${tab === key ? 'is-active' : ''}`}
+            className="mg-msettings-back"
             onClick={() => {
-              setTab(key);
+              setMobileSection(null);
               setNotice(null);
             }}
           >
-            <Icon size={14} />
-            <span>{label}</span>
-            {key === 'about' && hasUpdate && <span className="mg-update-dot" />}
+            <ChevronLeft size={18} />
+            <span>设置</span>
           </button>
-        ))}
-      </nav>
+          <span className="mg-msettings-subtitle">{activeTabMeta.label}</span>
+          <span className="mg-msettings-spacer" aria-hidden="true" />
+        </div>
+      ) : (
+        <nav className="mg-settings-nav" aria-label="设置分组">
+          {TABS.map(({ key, label, Icon }) => (
+            <button
+              key={key}
+              type="button"
+              className={`mg-settings-nav-btn ${tab === key ? 'is-active' : ''}`}
+              onClick={() => {
+                setTab(key);
+                setNotice(null);
+              }}
+            >
+              <Icon size={14} />
+              <span>{label}</span>
+              {key === 'about' && hasUpdate && <span className="mg-update-dot" />}
+            </button>
+          ))}
+        </nav>
+      )}
 
       <div className="mg-settings-content">
-        {tab === 'appearance' && (
+        {activeSection === 'appearance' && (
           <div className="mg-settings-section">
-            <div>
-              <div className="mg-settings-title">外观通用</div>
-              <div className="mg-settings-desc">所有更改即时保存生效，无需手动点击保存。</div>
-            </div>
+            {!useVerticalNav && <div className="mg-settings-title">外观通用</div>}
 
             <div className="mg-setting-row">
               <div className="mg-setting-label">
-                <strong>界面主题</strong>
-                <span>MarkGo 静谧灰阶主题，减轻长时间盯盘疲劳</span>
+                <strong>主题</strong>
               </div>
               <SegmentedControl
                 value={draft.theme}
@@ -501,8 +589,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             <div className="mg-setting-row">
               <div className="mg-setting-label">
-                <strong>涨跌配色习惯</strong>
-                <span>仅涨跌幅与盈亏使用红绿语义色</span>
+                <strong>涨跌配色</strong>
               </div>
               <SegmentedControl
                 value={draft.colorScheme}
@@ -516,8 +603,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             <div className="mg-setting-row">
               <div className="mg-setting-label">
-                <strong>隐藏敏感金额（隐私模式）</strong>
-                <span>将市值、持仓股数与盈亏金额替换为 ****</span>
+                <strong>隐藏金额</strong>
               </div>
               <SegmentedControl
                 value={draft.hideAmounts ? 'hide' : 'show'}
@@ -534,7 +620,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="mg-setting-row">
                   <div className="mg-setting-label">
                     <strong>自动检查更新</strong>
-                    <span>启动后及每 6 小时在后台检查新版本，有更新时在左下角提示</span>
                   </div>
                   <SegmentedControl
                     value={autoCheckEnabled ? 'on' : 'off'}
@@ -548,13 +633,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                 <div className="mg-setting-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
                   <div className="mg-setting-label">
-                    <strong>自定义更新清单地址（可选）</strong>
-                    <span>默认检查 GitHub Releases；私有仓库可填写自建 latest.json 地址</span>
+                    <strong>更新清单地址</strong>
                   </div>
                   <input
                     className="input mono"
                     value={draft.updateManifestUrl || ''}
-                    placeholder="https://quietseek.github.io/stockgo/latest.json"
+                    placeholder="可选，如 https://.../latest.json"
                     onChange={(e) => commit((p) => ({ ...p, updateManifestUrl: e.target.value.trim() }))}
                   />
                 </div>
@@ -563,17 +647,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {tab === 'market' && (
+        {activeSection === 'market' && (
           <div className="mg-settings-section">
-            <div>
-              <div className="mg-settings-title">行情汇率</div>
-              <div className="mg-settings-desc">跨市场市值按设定汇率折算为人民币（CNY）统一展示。</div>
-            </div>
+            {!useVerticalNav && <div className="mg-settings-title">行情汇率</div>}
 
             <div className="mg-setting-row">
               <div className="mg-setting-label">
-                <strong>行情自动刷新频率</strong>
-                <span>交易时段建议 5–15 秒</span>
+                <strong>刷新频率</strong>
               </div>
               <div style={{ width: 170 }}>
                 <Select
@@ -586,8 +666,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             <div className="mg-setting-row">
               <div className="mg-setting-label">
-                <strong>美元兑人民币 (USD → CNY)</strong>
-                <span>美股折算基准汇率</span>
+                <strong>USD → CNY</strong>
               </div>
               <input
                 className="input num"
@@ -606,8 +685,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             <div className="mg-setting-row">
               <div className="mg-setting-label">
-                <strong>港币兑人民币 (HKD → CNY)</strong>
-                <span>港股折算基准汇率</span>
+                <strong>HKD → CNY</strong>
               </div>
               <input
                 className="input num"
@@ -626,12 +704,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             <div className="mg-setting-row">
               <div className="mg-setting-label">
-                <strong>在线同步最新汇率</strong>
-                <span>
-                  {draft.fxRates.updatedAt
-                    ? `上次更新：${draft.fxRates.updatedAt.slice(0, 16).replace('T', ' ')}`
-                    : '尚未同步'}
-                </span>
+                <strong>同步汇率</strong>
+                {draft.fxRates.updatedAt && (
+                  <span>{draft.fxRates.updatedAt.slice(0, 16).replace('T', ' ')}</span>
+                )}
               </div>
               <button
                 type="button"
@@ -641,29 +717,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   setFxBusy(true);
                   try {
                     await onRefreshFX();
-                    setNotice({ text: '实时汇率已更新' });
+                    setNotice({ text: '汇率已更新' });
                   } finally {
                     setFxBusy(false);
                   }
                 }}
               >
-                <RefreshCw size={12} className={fxBusy ? 'spin' : ''} /> 立即同步
+                <RefreshCw size={12} className={fxBusy ? 'spin' : ''} /> 同步
               </button>
             </div>
           </div>
         )}
 
-        {tab === 'provider' && (
+        {activeSection === 'provider' && (
           <div className="mg-settings-section">
             {/* Section 1: MarkGo-style Local ACP Agent Cards (Desktop Only) */}
             {!mobile && (
               <>
-                <div>
-                  <div className="mg-settings-title">本地 ACP Agent</div>
-                  <div className="mg-settings-desc">
-                    一键连接本机编码 Agent，零配置自动挂载 stock-sdk 实时行情工具。
-                  </div>
-                </div>
+                <div className="mg-settings-title">本地 ACP</div>
 
                 <div className="mg-int-list">
                   {acpAgents.map((agent) => {
@@ -774,23 +845,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   })}
 
                   <button type="button" className="mg-int-add" onClick={handleAddCustomACP}>
-                    ＋ 添加自定义 Agent
+                    ＋ 自定义 Agent
                   </button>
                 </div>
-
-                <p className="mg-int-note">
-                  需先在终端完成对应 Agent 的登录；预置 Agent 通过 npx 启动，首次会自动下载。
-                </p>
               </>
             )}
 
             {/* Section 2: Cloud API Providers (Desktop + Mobile) */}
-            <div style={{ marginTop: mobile ? 0 : 8 }}>
-              <div className="mg-settings-title">云端 API Provider</div>
-              <div className="mg-settings-desc">
-                支持 OpenAI 兼容 / Anthropic / Gemini（桌面与 iOS / Android 通用，API Key 经系统钥匙串加密）。
+            {!mobile && (
+              <div className="mg-settings-title" style={{ marginTop: 8 }}>
+                云端 API
               </div>
-            </div>
+            )}
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               {HTTP_PRESETS.map((preset) => (
@@ -872,7 +938,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           </div>
 
                           <label className="form-field">
-                            <span>接口地址 (Base URL)</span>
+                            <span>Base URL</span>
                             <input
                               className="input mono"
                               value={p.baseUrl || ''}
@@ -883,7 +949,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                           <div className="form-grid">
                             <label className="form-field">
-                              <span>API Key（本机加密存储）</span>
+                              <span>API Key</span>
                               <input
                                 className="input mono"
                                 type="password"
@@ -893,11 +959,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               />
                             </label>
                             <label className="form-field">
-                              <span>模型 (Model)</span>
+                              <span>模型</span>
                               <input
                                 className="input mono"
                                 value={p.model || ''}
-                                placeholder="gpt-4o-mini / deepseek-chat"
+                                placeholder="gpt-4o-mini"
                                 onChange={(e) => updateCloudProfile(p.id, { model: e.target.value.trim() })}
                               />
                             </label>
@@ -912,7 +978,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                   updateCloudProfile(p.id, { enableMarketTools: e.target.checked }, true)
                                 }
                               />
-                              <span>启用内置行情查询工具</span>
+                              <span>行情工具</span>
                             </label>
                             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
                               <input
@@ -922,7 +988,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                   updateCloudProfile(p.id, { supportsVision: e.target.checked }, true)
                                 }
                               />
-                              <span>支持截图视觉识别</span>
+                              <span>视觉识图</span>
                             </label>
                           </div>
 
@@ -954,8 +1020,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {/* Vision Provider Override */}
             <div className="mg-setting-row" style={{ marginTop: 4 }}>
               <div className="mg-setting-label">
-                <strong>识图导入专用 Provider</strong>
-                <span>当前默认模型不支持视觉（如纯文本模型）时，可单独指定视觉 Provider</span>
+                <strong>识图专用</strong>
               </div>
               <div style={{ width: 210 }}>
                 <Select
@@ -968,29 +1033,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {tab === 'data' && (
+        {activeSection === 'data' && (
           <div className="mg-settings-section">
-            <div>
-              <div className="mg-settings-title">数据备份</div>
-              <div className="mg-settings-desc">
-                导出的 JSON 备份会自动脱敏清除所有 API Key，可安全跨设备迁移或云盘备份。
-              </div>
-            </div>
+            {!useVerticalNav && <div className="mg-settings-title">数据备份</div>}
 
             <div className="mg-setting-row">
               <div className="mg-setting-label">
-                <strong>导出脱敏 JSON 备份</strong>
-                <span>包含自选列表、全部交易流水、AI 洞察记录与非敏感设置</span>
+                <strong>导出备份</strong>
+                <span>JSON（不含 API Key）</span>
               </div>
               <button type="button" className="btn btn-sm" onClick={() => void onExportJSON()}>
-                <Download size={13} /> 导出备份
+                <Download size={13} /> 导出
               </button>
             </div>
 
             <div className="mg-setting-row">
               <div className="mg-setting-label">
-                <strong>从 JSON 备份恢复</strong>
-                <span>自动保留本机已加密保存的 Provider API Key</span>
+                <strong>导入恢复</strong>
               </div>
               <label className="btn btn-sm" style={{ cursor: 'pointer' }}>
                 <Upload size={13} /> 选择文件
@@ -1005,10 +1064,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {tab === 'about' && (
+        {activeSection === 'about' && (
           <div className="mg-settings-section" style={{ margin: 'auto 0' }}>
             <AboutContent
-              active={tab === 'about'}
+              active={activeSection === 'about'}
               update={updateState}
               customManifestUrl={draft.updateManifestUrl || ''}
               onCheck={onCheckUpdate}

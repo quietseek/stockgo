@@ -3,6 +3,7 @@ import { Check, Plus, Search, X } from 'lucide-react';
 import type { WatchlistItem } from '../types/domain';
 import { searchSecurities, type SearchSuggestion } from '../services/marketService';
 import { marketLabel, normalizeSymbolKey } from '../utils/format';
+import { Select } from './ui/Select';
 
 interface SearchStockModalProps {
   open: boolean;
@@ -78,7 +79,7 @@ export const SearchStockModal: React.FC<SearchStockModalProps> = ({
         <div className="mg-sheet-handle" aria-hidden="true" />
         <div className="modal-header">
           <span className="modal-title">添加自选</span>
-          <button className="icon-action" onClick={onClose}>
+          <button type="button" className="icon-action mg-sheet-close" onClick={onClose} title="关闭">
             <X size={16} />
           </button>
         </div>
@@ -106,19 +107,16 @@ export const SearchStockModal: React.FC<SearchStockModalProps> = ({
               />
             </div>
 
-            <select
-              className="select"
-              style={{ width: 116 }}
-              value={group}
-              onChange={(e) => setGroup(e.target.value)}
-            >
-              <option value="默认自选">默认自选</option>
-              {customGroups.map((g) => (
-                <option key={g} value={g}>
-                  {g}
-                </option>
-              ))}
-            </select>
+            <div style={{ width: 122, flexShrink: 0 }}>
+              <Select
+                value={group}
+                options={[
+                  { value: '默认自选', label: '默认自选' },
+                  ...customGroups.map((g) => ({ value: g, label: g })),
+                ]}
+                onChange={setGroup}
+              />
+            </div>
           </div>
 
           {error && <div style={{ color: 'var(--up)', fontSize: 12 }}>{error}</div>}

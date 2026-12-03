@@ -67,14 +67,14 @@ export const AboutContent: React.FC<AboutContentProps> = ({
     : installError
       ? `自动更新失败：${installError}`
       : update.checking
-        ? '正在检查更新…'
+        ? '检查中…'
         : !r
-          ? '检查是否有可用的新版本'
+          ? ''
           : !r.ok
-            ? r.error || '检查失败，请稍后重试'
+            ? r.error || '检查失败'
             : r.hasUpdate
-              ? `发现新版本 v${r.latest}`
-              : '已是最新版本';
+              ? `新版本 v${r.latest}`
+              : '已是最新';
 
   return (
     <div className="mg-about">
@@ -86,12 +86,12 @@ export const AboutContent: React.FC<AboutContentProps> = ({
         className="mg-about-icon"
       />
       <h2 className="mg-about-name">{info?.name || 'StockGo'}</h2>
-      <p className="mg-about-tagline">跨市场自选股收益看板与 AI 洞察</p>
+      <p className="mg-about-tagline">跨市场自选股收益看板与智能分析</p>
 
       <div className={`mg-about-update ${r?.ok && r.hasUpdate ? 'is-has-update' : ''}`}>
         <div className="mg-about-version">
           <strong className="num">版本 v{info?.version ?? '…'}</strong>
-          <small>{subtitle}</small>
+          {subtitle && <small>{subtitle}</small>}
         </div>
 
         {r?.ok && r.hasUpdate ? (

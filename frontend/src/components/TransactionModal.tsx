@@ -8,6 +8,7 @@ import type {
   WatchlistItem,
 } from '../types/domain';
 import { currencySymbol, formatMoney, normalizeSymbolKey } from '../utils/format';
+import { Select } from './ui/Select';
 
 interface TransactionModalProps {
   open: boolean;
@@ -122,7 +123,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         <div className="mg-sheet-handle" aria-hidden="true" />
         <div className="modal-header">
           <span className="modal-title">{editingTx ? '编辑流水' : '记一笔'}</span>
-          <button className="icon-action" onClick={onClose}>
+          <button type="button" className="icon-action mg-sheet-close" onClick={onClose} title="关闭">
             <X size={16} />
           </button>
         </div>
@@ -153,23 +154,20 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             <div className="field-grid">
               <div className="field">
                 <label>标的</label>
-                <select
-                  className="select"
+                <Select
                   value={symbol}
                   disabled={Boolean(editingTx)}
-                  onChange={(e) => {
-                    const nextSym = e.target.value;
+                  options={watchlist.map((w) => ({
+                    value: w.symbol,
+                    label: w.name,
+                    hint: w.code || w.symbol,
+                  }))}
+                  onChange={(nextSym) => {
                     setSymbol(nextSym);
                     const q = quotes[normalizeSymbolKey(nextSym)];
                     if (q && q.price > 0) setPrice(String(q.price));
                   }}
-                >
-                  {watchlist.map((w) => (
-                    <option key={w.symbol} value={w.symbol}>
-                      {w.name} ({w.symbol})
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
 
               <div className="field">

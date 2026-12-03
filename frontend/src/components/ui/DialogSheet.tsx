@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 
 interface DialogSheetProps {
@@ -26,6 +26,8 @@ export const DialogSheet: React.FC<DialogSheetProps> = ({
   footer,
   children,
 }) => {
+  const dragStartYRef = useRef<number | null>(null);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -37,6 +39,19 @@ export const DialogSheet: React.FC<DialogSheetProps> = ({
 
   if (!open) return null;
 
+  const handleTouchStart = (e: React.TouchEvent) => {
+    dragStartYRef.current = e.touches[0]?.clientY ?? null;
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    const startY = dragStartYRef.current;
+    dragStartYRef.current = null;
+    const endY = e.changedTouches[0]?.clientY;
+    if (startY != null && endY != null && endY - startY > 56) {
+      onClose();
+    }
+  };
+
   return (
     <div className="modal-backdrop mg-sheet-backdrop" onClick={onClose}>
       <div
@@ -46,15 +61,26 @@ export const DialogSheet: React.FC<DialogSheetProps> = ({
         role="dialog"
         aria-modal="true"
       >
-        <div className="mg-sheet-handle" aria-hidden="true" />
-        {!hideHeader && (
-          <div className="modal-header">
-            <span className="modal-title">{title}</span>
-            <button type="button" className="icon-action" onClick={onClose} title="关闭">
-              <X size={15} />
-            </button>
-          </div>
-        )}
+        <div
+          className="mg-sheet-grab-zone"
+          onTouchStart={handleTouchStart}
+          onTouchEnd={handleTouchEnd}
+        >
+          <div className="mg-sheet-handle" aria-hidden="true" />
+          {!hideHeader && (
+            <div className="modal-header">
+              <span className="modal-title">{title}</span>
+              <button
+                type="button"
+                className="icon-action mg-sheet-close"
+                onClick={onClose}
+                title="关闭"
+              >
+                <X size={15} />
+              </button>
+            </div>
+          )}
+        </div>
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-footer">{footer}</div>}
       </div>
