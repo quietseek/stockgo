@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=StockGo
+Comment=StockGo
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/StockGo %u
+Terminal=false
+Type=Application
+Icon=StockGo
+Categories=Utility;
+StartupWMClass=StockGo
+
+ 

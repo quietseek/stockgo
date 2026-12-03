@@ -1,0 +1,15 @@
+{
+	"fixed": {
+		"file_version": "0.1.0"
+	},
+	"info": {
+		"0409": {
+			"ProductVersion": "0.1.0",
+			"CompanyName": "quietseek",
+			"FileDescription": "StockGo",
+			"LegalCopyright": "© 2026 quietseek",
+			"ProductName": "StockGo",
+			"Comments": "iTab 风格自选股收益看板与 ACP AI 洞察桌面应用"
+		}
+	}
+}

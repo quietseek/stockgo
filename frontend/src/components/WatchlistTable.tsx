@@ -1,0 +1,441 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowDownUp,
+  Check,
+  Minus,
+  PencilLine,
+  Plus,
+  PlusCircle,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Trash2,
+  TrendingDown,
+  TrendingUp,
+} from 'lucide-react';
+import type {
+  LiveQuote,
+  Market,
+  PortfolioSummary,
+  WatchlistItem,
+} from '../types/domain';
+import {
+  formatMoney,
+  formatPercent,
+  formatPrice,
+  formatShares,
+  normalizeSymbolKey,
+  trendClass,
+} from '../utils/format';
+
+interface WatchlistTableProps {
+  watchlist: WatchlistItem[];
+  customGroups: string[];
+  quotes: Record<string, LiveQuote>;
+  summary: PortfolioSummary;
+  selectedSymbol: string | null;
+  hideAmounts: boolean;
+  hasAnyTransactions: boolean;
+  quotesLoading: boolean;
+  filterText: string;
+  onRefresh: () => void;
+  onSelect: (symbol: string) => void;
+  onOpenSearch: (initialKeyword?: string) => void;
+  onAddTransactionFor: (item: WatchlistItem) => void;
+  onDiagnoseAI: (item: WatchlistItem) => void;
+  onRemoveItem: (symbol: string) => void;
+  onLoadDemoTransactions: () => void;
+}
+
+type SortKey = 'order' | 'changePercent' | 'price' | 'unrealizedPnl';
+
+function compactMarketTag(market: Market): string | null {
+  switch (market) {
+    case 'HK':
+      return 'HK';
+    case 'US':
+      return 'US';
+    case 'FUND':
+      return '基';
+    default:
+      return null;
+  }
+}
+
+export const WatchlistTable: React.FC<WatchlistTableProps> = ({
+  watchlist,
+  customGroups,
+  quotes,
+  summary,
+  selectedSymbol,
+  hideAmounts,
+  hasAnyTransactions,
+  quotesLoading,
+  filterText,
+  onRefresh,
+  onSelect,
+  onOpenSearch,
+  onAddTransactionFor,
+  onDiagnoseAI,
+  onRemoveItem,
+  onLoadDemoTransactions,
+}) => {
+  const [activeTab, setActiveTab] = useState<string>('ALL');
+  const [sortKey, setSortKey] = useState<SortKey>('order');
+  const [sortDesc, setSortDesc] = useState<boolean>(true);
+  const [editMode, setEditMode] = useState<boolean>(false);
+
+  const handleSort = (key: SortKey) => {
+    if (key === 'order') {
+      setSortKey('order');
+      return;
+    }
+    if (sortKey === key) {
+      if (sortDesc) {
+        setSortDesc(false);
+      } else {
+        setSortKey('order');
+        setSortDesc(true);
+      }
+    } else {
+      setSortKey(key);
+      setSortDesc(true);
+    }
+  };
+
+  const rows = useMemo(() => {
+    const qLower = filterText.trim().toLowerCase();
+
+    const filtered = watchlist.filter((w) => {
+      const key = normalizeSymbolKey(w.symbol);
+      const pos = summary.positions[key];
+
+      if (qLower) {
+        const hit =
+          w.name.toLowerCase().includes(qLower) ||
+          w.code.toLowerCase().includes(qLower) ||
+          w.symbol.toLowerCase().includes(qLower);
+        if (!hit) return false;
+      }
+
+      if (activeTab === 'ALL') return true;
+      if (activeTab === 'HOLDING') return Boolean(pos?.hasPosition);
+      if (activeTab === 'CLEARED') return Boolean(pos?.isCleared);
+      if (activeTab === 'CN' || activeTab === 'HK' || activeTab === 'US' || activeTab === 'FUND') {
+        return w.market === activeTab;
+      }
+      return w.group === activeTab;
+    });
+
+    return [...filtered].sort((a, b) => {
+      if (sortKey === 'order') return a.order - b.order;
+      const ka = normalizeSymbolKey(a.symbol);
+      const kb = normalizeSymbolKey(b.symbol);
+      const qa = quotes[ka];
+      const qb = quotes[kb];
+      const pa = summary.positions[ka];
+      const pb = summary.positions[kb];
+
+      const getVal = (q?: LiveQuote, p?: PortfolioSummary['positions'][string]): number => {
+        switch (sortKey) {
+          case 'changePercent':
+            return q?.changePercent ?? -9999;
+          case 'price':
+            return q?.price ?? 0;
+          case 'unrealizedPnl':
+            return p?.hasPosition ? p.unrealizedPnlCNY : p?.isCleared ? p.realizedPnlCNY : -9e12;
+          default:
+            return 0;
+        }
+      };
+
+      const diff = getVal(qa, pa) - getVal(qb, pb);
+      return sortDesc ? -diff : diff;
+    });
+  }, [watchlist, quotes, summary, activeTab, sortKey, sortDesc, filterText]);
+
+  const activeGroups = useMemo(() => {
+    const used = new Set(watchlist.map((w) => w.group).filter(Boolean));
+    return customGroups.filter((g) => used.has(g));
+  }, [watchlist, customGroups]);
+
+  const hasAnyHoldingOrCleared = summary.holdingCount > 0 || summary.clearedCount > 0;
+
+  const tabs: Array<{ id: string; label: string }> = [
+    { id: 'ALL', label: '全部' },
+    ...(summary.holdingCount > 0 ? [{ id: 'HOLDING', label: `持仓 ${summary.holdingCount}` }] : []),
+    { id: 'CN', label: 'A股' },
+    { id: 'HK', label: '港股' },
+    { id: 'US', label: '美股' },
+    { id: 'FUND', label: '基金' },
+    ...(summary.clearedCount > 0 ? [{ id: 'CLEARED', label: '已清仓' }] : []),
+    ...activeGroups.map((g) => ({ id: g, label: g })),
+  ];
+
+  const trimmedQuery = filterText.trim();
+
+  return (
+    <section className="phone-watchlist">
+      {/* Section Header matching reference screenshot */}
+      <div className="pw-section-bar">
+        <div className="pw-section-left">
+          <span className="pw-section-title">自选</span>
+          <span className="pw-section-count num">
+            {rows.length === watchlist.length
+              ? `${watchlist.length}`
+              : `${rows.length}/${watchlist.length}`}
+          </span>
+          <button
+            type="button"
+            className="pw-ghost-icon"
+            onClick={onRefresh}
+            title="刷新行情"
+          >
+            <RefreshCw size={13.5} className={quotesLoading ? 'spin' : ''} />
+          </button>
+        </div>
+
+        <div className="pw-section-right">
+          {watchlist.length > 0 && !hasAnyTransactions && (
+            <button
+              type="button"
+              className="pw-text-action"
+              onClick={onLoadDemoTransactions}
+              title="载入演示交易流水"
+            >
+              演示
+            </button>
+          )}
+          <button
+            type="button"
+            className={`pw-text-action ${editMode ? 'is-active' : ''}`}
+            onClick={() => setEditMode((v) => !v)}
+          >
+            {editMode ? (
+              <>
+                <Check size={13.5} />
+                <span>完成</span>
+              </>
+            ) : (
+              <>
+                <PencilLine size={13} />
+                <span>编辑</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Compact Horizontal Filter Pills */}
+      <div className="pw-filter-bar" role="tablist">
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === t.id}
+            className={`pw-filter-pill ${activeTab === t.id ? 'is-active' : ''}`}
+            onClick={() => setActiveTab(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Subtle 3-Column Sort Header */}
+      <div className={`pw-col-head ${editMode ? 'is-editing' : ''}`}>
+        <button
+          type="button"
+          className={`pw-col-btn ${sortKey === 'order' ? 'is-active' : ''}`}
+          onClick={() => handleSort('order')}
+          title="恢复默认排序"
+        >
+          标的
+        </button>
+
+        <button
+          type="button"
+          className={`pw-col-btn text-right ${sortKey === 'unrealizedPnl' ? 'is-active' : ''}`}
+          onClick={() => handleSort('unrealizedPnl')}
+          title="按持有盈亏排序"
+        >
+          {hasAnyHoldingOrCleared ? '持有 / 今日' : '持仓盈亏'}
+          <ArrowDownUp size={10} />
+        </button>
+
+        {editMode ? (
+          <span className="pw-col-btn text-right">管理</span>
+        ) : (
+          <button
+            type="button"
+            className={`pw-col-btn text-right ${sortKey === 'changePercent' ? 'is-active' : ''}`}
+            onClick={() => handleSort('changePercent')}
+            title="按涨跌幅排序"
+          >
+            涨跌 / 现价
+            <ArrowDownUp size={10} />
+          </button>
+        )}
+      </div>
+
+      {/* Scrollable Stock List */}
+      <div className="pw-list-scroll">
+        {rows.length === 0 ? (
+          <div className="empty-state pw-empty">
+            <span>{trimmedQuery ? `自选中未找到「${trimmedQuery}」` : '暂无自选标的'}</span>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => onOpenSearch(trimmedQuery)}
+            >
+              {trimmedQuery ? (
+                <>
+                  <Search size={12.5} /> 全市场搜索并添加
+                </>
+              ) : (
+                <>
+                  <Plus size={13} /> 添加自选股
+                </>
+              )}
+            </button>
+          </div>
+        ) : (
+          <>
+            {rows.map((item) => {
+              const key = normalizeSymbolKey(item.symbol);
+              const quote = quotes[key];
+              const pos = summary.positions[key];
+              const isSelected = selectedSymbol
+                ? normalizeSymbolKey(selectedSymbol) === key
+                : false;
+              const pctTrend = trendClass(quote?.changePercent);
+              const mTag = compactMarketTag(item.market);
+
+              const holdingTooltip = pos?.hasPosition
+                ? `持仓 ${formatShares(pos.shares, hideAmounts)} 股 · 均价 ${formatPrice(pos.avgCost, item.assetType)} · 市值 ${formatMoney(pos.marketValue, pos.currency, { hide: hideAmounts })} (${pos.weightPct.toFixed(1)}%)`
+                : undefined;
+
+              return (
+                <div
+                  key={item.symbol}
+                  className={`pw-row ${isSelected ? 'is-selected' : ''} ${editMode ? 'is-editing' : ''}`}
+                  onClick={() => {
+                    if (!editMode) onSelect(item.symbol);
+                  }}
+                >
+                  {/* Column 1: Name + Code */}
+                  <div className="pw-col-identity">
+                    <div className="pw-stock-name">{quote?.name || item.name}</div>
+                    <div className="pw-stock-sub">
+                      {mTag && <span className={`pw-mkt-tag m-${item.market}`}>{mTag}</span>}
+                      <span className="pw-stock-code num">{item.code}</span>
+                      {pos?.hasPosition && (
+                        <span className="pw-pos-dot" title={holdingTooltip} />
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Column 2: Holding Unrealized PnL / Today PnL */}
+                  <div className="pw-col-pnl" title={holdingTooltip}>
+                    {pos?.hasPosition ? (
+                      <>
+                        <span className={`pw-pnl-main num ${trendClass(pos.unrealizedPnl)}`}>
+                          {formatMoney(pos.unrealizedPnl, pos.currency, {
+                            signed: true,
+                            hide: hideAmounts,
+                            compact: true,
+                          })}
+                        </span>
+                        <span className="pw-pnl-sub">
+                          <span className="pw-pnl-tag">今</span>
+                          <span className={`num ${trendClass(pos.todayPnl)}`}>
+                            {formatMoney(pos.todayPnl, pos.currency, {
+                              signed: true,
+                              hide: hideAmounts,
+                              compact: true,
+                            })}
+                          </span>
+                        </span>
+                      </>
+                    ) : pos?.isCleared ? (
+                      <>
+                        <span className={`pw-pnl-main num ${trendClass(pos.realizedPnl)}`}>
+                          {formatMoney(pos.realizedPnl, pos.currency, {
+                            signed: true,
+                            hide: hideAmounts,
+                            compact: true,
+                          })}
+                        </span>
+                        <span className="pw-pnl-sub">已清仓</span>
+                      </>
+                    ) : (
+                      <span className="pw-pnl-empty" />
+                    )}
+                  </div>
+
+                  {/* Column 3: Trend Pill + Price (or Edit Actions) */}
+                  {editMode ? (
+                    <div className="pw-edit-actions" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        className="icon-action"
+                        title="记一笔交易流水"
+                        onClick={() => onAddTransactionFor(item)}
+                      >
+                        <PlusCircle size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-action"
+                        title="AI 深度诊断"
+                        onClick={() => onDiagnoseAI(item)}
+                      >
+                        <Sparkles size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-action btn-danger"
+                        title="从自选移除"
+                        onClick={() => onRemoveItem(item.symbol)}
+                      >
+                        <Trash2 size={13.5} />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="pw-col-quote">
+                      <span className={`pw-change-pill num ${pctTrend}`}>
+                        {quote &&
+                          (pctTrend === 'is-up' ? (
+                            <TrendingUp size={12} strokeWidth={2.2} />
+                          ) : pctTrend === 'is-down' ? (
+                            <TrendingDown size={12} strokeWidth={2.2} />
+                          ) : (
+                            <Minus size={11} strokeWidth={2.2} />
+                          ))}
+                        <span>{quote ? formatPercent(quote.changePercent) : '--'}</span>
+                      </span>
+                      <span className="pw-price num">
+                        {quote ? formatPrice(quote.price, item.assetType) : '--'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {trimmedQuery && (
+              <button
+                type="button"
+                className="pw-search-more-btn"
+                onClick={() => onOpenSearch(trimmedQuery)}
+              >
+                <Search size={13} />
+                <span>在全市场搜索「{trimmedQuery}」并添加</span>
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    </section>
+  );
+};
