@@ -56,7 +56,7 @@ const CLOUD_KIND_OPTIONS: SelectOption[] = [
 
 const HTTP_PRESETS: { label: string; kind: ProviderKind; baseUrl: string; model: string; vision: boolean }[] = [
   { label: 'OpenAI', kind: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', vision: true },
-  { label: 'DeepSeek', kind: 'openai', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', vision: false },
+  { label: 'DeepSeek', kind: 'openai', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', vision: true },
   { label: 'Claude', kind: 'anthropic', baseUrl: 'https://api.anthropic.com', model: 'claude-sonnet-4-20250514', vision: true },
   { label: 'Gemini', kind: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com', model: 'gemini-2.5-flash', vision: true },
 ];
@@ -437,19 +437,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       e.target.value = '';
     }
   };
-
-  const visionOptions: SelectOption[] = useMemo(() => {
-    const opts: SelectOption[] = [{ value: '', label: '跟随当前对话 Provider' }];
-    const installedACP = mobile ? [] : acpAgents.filter((a) => a.installed);
-    for (const p of [...installedACP, ...cloudProviders]) {
-      opts.push({
-        value: p.id,
-        label: p.name,
-        hint: p.supportsVision ? '支持视觉' : p.kind.toUpperCase(),
-      });
-    }
-    return opts;
-  }, [acpAgents, cloudProviders, mobile]);
 
   const autoCheckEnabled = draft.autoCheckUpdate !== false;
 
@@ -982,16 +969,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               />
                               <span>行情工具</span>
                             </label>
-                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-                              <input
-                                type="checkbox"
-                                checked={Boolean(p.supportsVision)}
-                                onChange={(e) =>
-                                  updateCloudProfile(p.id, { supportsVision: e.target.checked }, true)
-                                }
-                              />
-                              <span>视觉识图</span>
-                            </label>
                           </div>
 
                           <div className="mg-int-detail-foot">
@@ -1018,21 +995,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 })}
               </div>
             )}
-
-            {/* Vision Provider Override */}
-            <div className="mg-setting-row" style={{ marginTop: 4 }}>
-              <div className="mg-setting-label">
-                <strong>识图专用</strong>
-              </div>
-              <div style={{ width: 210 }}>
-                <Select
-                  title="识图专用"
-                  value={draft.visionProviderId || ''}
-                  options={visionOptions}
-                  onChange={(visionProviderId) => commit((p) => ({ ...p, visionProviderId }), true)}
-                />
-              </div>
-            </div>
           </div>
         )}
 

@@ -20,7 +20,6 @@ interface ImageImportModalProps {
   open: boolean;
   providers: ProviderProfile[];
   activeProviderId: string;
-  visionProviderId: string;
   customGroups: string[];
   initialFile?: File | null;
   onClose: () => void;
@@ -113,7 +112,6 @@ export const ImageImportModal: React.FC<ImageImportModalProps> = ({
   open,
   providers,
   activeProviderId,
-  visionProviderId,
   customGroups,
   initialFile,
   onClose,
@@ -125,9 +123,7 @@ export const ImageImportModal: React.FC<ImageImportModalProps> = ({
     [providers, mobile]
   );
   const defaultProviderId =
-    visionProviderId ||
     visibleProviders.find((p) => p.id === activeProviderId)?.id ||
-    visibleProviders.find((p) => p.supportsVision)?.id ||
     visibleProviders[0]?.id ||
     '';
 

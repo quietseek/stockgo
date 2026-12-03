@@ -2,6 +2,35 @@
 
 每个版本发布时，GitHub Release 的说明取自本文件对应版本的小节，按「修复问题、新增功能、优化改进、下载地址」组织，没有内容的小节不写。发版前请先在这里补充内容。
 
+## v0.3.1
+
+<!-- 亮点：Android 固定正式签名无缝覆盖升级、标的详情页移动端首屏优化与按钮比例收敛、移动端零 ACP 干扰 -->
+
+### 修复问题
+
+- **修复移动端「分析」面板误显示本地 ACP 的问题**：移动端不再预置或回退至本地 ACP 供应商，未配置云端 API 时直接提示「配置供应商」，同时修复空供应商列表初始化保护。
+- **支持 Android 固定正式签名无缝覆盖升级**：接入仓库级永久 Release Keystore 签名，从 `v0.3.0`（正式签名版）起可直接覆盖升级，不再出现签名不一致报错（`-7`）。
+
+### 优化改进
+
+- **移动端标的详情页首屏与按钮比例打磨**：
+  - 精细收敛移动端按钮尺寸层级（弹框主操作 `40px`、常规按钮 `34px`、行内小按钮 `29px`、分段胶囊 `27px`、指标按钮 `24px`）；
+  - 指标栏默认展示 6 项核心指标（3×2 紧凑排布）并支持「更多指标」展开，首屏即可直出 K 线图；
+  - K 线控制栏由 4 行压缩为 2 行横向可滚动工具条，热力图移动端优化为近 20 周可点击大格，主力资金流向 4 档改为 2×2 网格。
+- **文案与设置进一步精简**：全界面「行情详情」统一改为「行情」，详情页「AI 诊断」改为「分析」，移除多余的「识图专用」与「视觉识图」单独开关（默认全部按多模态跟随当前供应商），流水空态精简为「暂无流水」。
+
+### 下载地址
+
+| 系统 | 安装包 |
+| --- | --- |
+| macOS（Apple 芯片与 Intel 通用） | [StockGo-0.3.1-mac-universal.dmg](https://github.com/quietseek/stockgo/releases/download/v0.3.1/StockGo-0.3.1-mac-universal.dmg) |
+| Windows 10 / 11 | [StockGo-0.3.1-win-x64-setup.exe](https://github.com/quietseek/stockgo/releases/download/v0.3.1/StockGo-0.3.1-win-x64-setup.exe) |
+| Linux（Debian / Ubuntu） | [StockGo-0.3.1-linux-amd64.deb](https://github.com/quietseek/stockgo/releases/download/v0.3.1/StockGo-0.3.1-linux-amd64.deb) |
+| Android（ARM64 正式签名安装包） | [StockGo-0.3.1-android-arm64.apk](https://github.com/quietseek/stockgo/releases/download/v0.3.1/StockGo-0.3.1-android-arm64.apk) |
+| iOS（Simulator 测试包） | [StockGo-0.3.1-ios-simulator.app.zip](https://github.com/quietseek/stockgo/releases/download/v0.3.1/StockGo-0.3.1-ios-simulator.app.zip) |
+
+> Windows 需要 WebView2 运行时；Linux 需要 GTK 4 与 WebKitGTK 6.0；Android 支持从 `v0.3.0`（正式签名版）直接覆盖升级。
+
 ## v0.3.0
 
 <!-- 亮点：接入 Android / iOS 原生打包、全面移动端触控交互重构、修复 AI 分析工具显示与思考过程展开 -->

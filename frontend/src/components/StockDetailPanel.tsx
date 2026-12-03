@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Edit2, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Edit2, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { isMobilePlatform } from '../services/wailsBridge';
 import type {
   AdjustMode,
   ChartMode,
@@ -566,6 +567,9 @@ const StockHeatmapCard: React.FC<{
   const [hovered, setHovered] = useState<{ date: string; pt?: StockDailyHeatPoint } | null>(null);
 
   const effectiveMode = isFund ? 'pct' : mode;
+  const isCompactMobile =
+    isMobilePlatform() || (typeof window !== 'undefined' && window.innerWidth <= 640);
+  const weekCount = isCompactMobile ? 20 : DETAIL_HEATMAP_WEEKS;
 
   const { weeks, axisLabels, stats, maxAmount, maxTurnover } = useMemo(() => {
     const today = new Date();
@@ -593,7 +597,7 @@ const StockHeatmapCard: React.FC<{
     const thisMonday = new Date(today);
     thisMonday.setDate(today.getDate() + mondayOffset);
     const startMonday = new Date(thisMonday);
-    startMonday.setDate(thisMonday.getDate() - (DETAIL_HEATMAP_WEEKS - 1) * 7);
+    startMonday.setDate(thisMonday.getDate() - (weekCount - 1) * 7);
 
     const cols: Array<Array<{ date: string; isFuture: boolean; isToday: boolean; pt?: StockDailyHeatPoint }>> = [];
     let upDays = 0;
@@ -602,7 +606,7 @@ const StockHeatmapCard: React.FC<{
     let maxAmt = 0;
     let maxTurn = 0;
 
-    for (let w = 0; w < DETAIL_HEATMAP_WEEKS; w++) {
+    for (let w = 0; w < weekCount; w++) {
       const col: Array<{ date: string; isFuture: boolean; isToday: boolean; pt?: StockDailyHeatPoint }> = [];
       for (let d = 0; d < 5; d++) {
         const cur = new Date(startMonday);
@@ -626,7 +630,9 @@ const StockHeatmapCard: React.FC<{
       cols.push(col);
     }
 
-    const tickIndices = [0, 6, 12, 18, 24, 30, DETAIL_HEATMAP_WEEKS - 1];
+    const tickIndices = isCompactMobile
+      ? [0, 5, 10, 15, weekCount - 1]
+      : [0, 6, 12, 18, 24, 30, weekCount - 1];
     const labels = tickIndices.map((idx, i) =>
       i === tickIndices.length - 1 ? shortMD(todayStr) : shortMD(cols[idx][0].date)
     );
@@ -644,7 +650,7 @@ const StockHeatmapCard: React.FC<{
         maxGain: Number.isFinite(maxGain) ? maxGain : null,
       },
     };
-  }, [points, quote]);
+  }, [points, quote, weekCount, isCompactMobile]);
 
   const cellClass = (pt?: StockDailyHeatPoint): string => {
     if (!pt) return 'lv-0';
@@ -703,7 +709,7 @@ const StockHeatmapCard: React.FC<{
                 )}
               </>
             ) : (
-              <span className="mg-leg-dim">近 36 周交易日分布</span>
+              <span className="mg-leg-dim">近 {weekCount} 周</span>
             )}
           </span>
         </div>
@@ -739,7 +745,12 @@ const StockHeatmapCard: React.FC<{
         )}
       </div>
 
-      <div className="mg-dhm-grid" role="img" aria-label="近36周标的每日表现热力图">
+      <div
+        className="mg-dhm-grid"
+        style={{ gridTemplateColumns: `repeat(${weekCount}, minmax(0, 1fr))` }}
+        role="img"
+        aria-label={`近${weekCount}周标的每日表现热力图`}
+      >
         {weeks.map((col, ci) => (
           <div key={ci} className="mg-dhm-col">
             {col.map((cell) => (
@@ -747,6 +758,7 @@ const StockHeatmapCard: React.FC<{
                 key={cell.date}
                 className={`mg-hm-cell ${cell.isFuture ? 'lv-0 is-future' : cellClass(cell.pt)} ${cell.isToday ? 'is-today' : ''}`}
                 onMouseEnter={() => !cell.isFuture && setHovered({ date: cell.date, pt: cell.pt })}
+                onClick={() => !cell.isFuture && setHovered({ date: cell.date, pt: cell.pt })}
               />
             ))}
           </div>
@@ -785,12 +797,16 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
   const [showTradeMarkers, setShowTradeMarkers] = useState(true);
   const [subIndicator, setSubIndicator] = useState<SubIndicatorMode>('macd');
   const [eventTab, setEventTab] = useState<'signals' | 'anomalies' | 'dividends'>('signals');
+  const [metricsExpanded, setMetricsExpanded] = useState(false);
+
+  const isCompactMobile =
+    isMobilePlatform() || (typeof window !== 'undefined' && window.innerWidth <= 640);
 
   if (!item) {
     return (
       <div className="mg-detail-scroll">
         <div className="empty-state" style={{ marginTop: 64 }}>
-          <span>从左侧选择一只标的查看专业行情与持仓分析</span>
+          <span>选择标的查看行情</span>
         </div>
       </div>
     );
@@ -973,33 +989,60 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
                 className="btn btn-sm btn-primary"
                 onClick={() => onDiagnoseAI(item)}
               >
-                <Sparkles size={13} /> AI 诊断
+                <Sparkles size={13} /> 分析
               </button>
             </div>
           </div>
         </div>
 
-        {/* Adaptive 12-Metric Quote Strip */}
-        <div className="mg-metrics-strip">
-          {metricItems.map((m) => (
-            <div key={m.label} className="mg-metric-cell">
-              <span className="mg-metric-k">{m.label}</span>
-              <span className={`mg-metric-v num ${m.cls || ''}`}>{m.value}</span>
-            </div>
-          ))}
+        {/* Adaptive Metric Quote Strip (Compact 6 + Expandable on Mobile) */}
+        <div className="mg-metrics-wrap">
+          <div className={`mg-metrics-strip ${isCompactMobile && !metricsExpanded ? 'is-compact-mobile' : ''}`}>
+            {(isCompactMobile && !metricsExpanded && metricItems.length > 6
+              ? metricItems.slice(0, 6)
+              : metricItems
+            ).map((m) => (
+              <div
+                key={m.label}
+                className={`mg-metric-cell ${m.label.includes('/') ? 'is-wide-pair' : ''}`}
+              >
+                <span className="mg-metric-k">{m.label}</span>
+                <span className={`mg-metric-v num ${m.cls || ''}`}>{m.value}</span>
+              </div>
+            ))}
+          </div>
+          {isCompactMobile && metricItems.length > 6 && (
+            <button
+              type="button"
+              className="mg-metrics-toggle"
+              onClick={() => setMetricsExpanded((v) => !v)}
+            >
+              {metricsExpanded ? (
+                <>
+                  收起指标 <ChevronUp size={13} />
+                </>
+              ) : (
+                <>
+                  更多指标 <ChevronDown size={13} />
+                </>
+              )}
+            </button>
+          )}
         </div>
 
         {/* Pro Chart + Live Order Book / Depth Side Stage */}
         <div className="mg-chart-stage">
           <section className="mg-chart-section">
             <div className="mg-chart-toolbar">
-              <SegmentedControl
-                value={chartMode}
-                options={chartPeriodOptions}
-                onChange={onChangeChartMode}
-              />
+              <div className="mg-chart-periods-scroll">
+                <SegmentedControl
+                  value={chartMode}
+                  options={chartPeriodOptions}
+                  onChange={onChangeChartMode}
+                />
+              </div>
 
-              {isKline && !isFund && (
+              {!isCompactMobile && isKline && !isFund && (
                 <div className="mg-chart-adjust">
                   {(['qfq', 'hfq', ''] as AdjustMode[]).map((adj) => (
                     <button
@@ -1017,6 +1060,21 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
 
             <div className="mg-chart-subbar">
               <div className="mg-chart-indicators">
+                {isCompactMobile && isKline && !isFund && (
+                  <>
+                    {(['qfq', 'hfq', ''] as AdjustMode[]).map((adj) => (
+                      <button
+                        key={adj || 'raw'}
+                        type="button"
+                        className={`mg-ind-btn ${adjustMode === adj ? 'is-active' : ''}`}
+                        onClick={() => onChangeAdjustMode(adj)}
+                      >
+                        {adj === 'qfq' ? '前复权' : adj === 'hfq' ? '后复权' : '不复权'}
+                      </button>
+                    ))}
+                    <span className="mg-ind-sep" aria-hidden="true" />
+                  </>
+                )}
                 {isKline && (
                   <>
                     <button
@@ -1060,9 +1118,24 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
                     买卖点
                   </button>
                 )}
+                {isCompactMobile && isKline && (
+                  <>
+                    <span className="mg-ind-sep" aria-hidden="true" />
+                    {(['macd', 'kdj', 'rsi', 'none'] as SubIndicatorMode[]).map((ind) => (
+                      <button
+                        key={ind}
+                        type="button"
+                        className={`mg-ind-btn ${subIndicator === ind ? 'is-active' : ''}`}
+                        onClick={() => setSubIndicator(ind)}
+                      >
+                        {ind === 'none' ? '关副图' : ind.toUpperCase()}
+                      </button>
+                    ))}
+                  </>
+                )}
               </div>
 
-              {isKline && (
+              {!isCompactMobile && isKline && (
                 <div className="mg-chart-indicators">
                   <span className="mg-ind-label">副图</span>
                   {(['macd', 'kdj', 'rsi', 'none'] as SubIndicatorMode[]).map((ind) => (
@@ -1289,7 +1362,7 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
 
               {transactions.length === 0 ? (
                 <div className="mg-empty-inline">
-                  <span>暂无交易流水，点击「新增」记录买卖或分红以自动追踪收益并在 K 线上标注买卖点</span>
+                  <span>暂无流水</span>
                 </div>
               ) : (
                 <div className="tx-list">

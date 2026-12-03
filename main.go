@@ -16,7 +16,7 @@ import (
 )
 
 // Version 应用版本，发布时与 build/config.yml、frontend/package.json、build/linux/nfpm/nfpm.yaml 保持一致
-const Version = "0.3.0"
+const Version = "0.3.1"
 
 const appName = "StockGo"
 

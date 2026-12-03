@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -73,6 +74,15 @@ func defaultState() model.AppState {
 	now := time.Now().Format(time.RFC3339)
 	acpCfg := acpclient.DefaultACPConfig()
 
+	providers := []model.ProviderProfile{}
+	activeProviderID := ""
+	if runtime.GOOS != "ios" && runtime.GOOS != "android" {
+		providers = []model.ProviderProfile{
+			defaultACPProviderProfile(acpCfg),
+		}
+		activeProviderID = "acp-default"
+	}
+
 	return model.AppState{
 		Version:      currentStateVersion,
 		Watchlist:    []model.WatchlistItem{},
@@ -97,11 +107,9 @@ func defaultState() model.AppState {
 				UpdatedAt: now,
 				Source:    "default",
 			},
-			ACP: acpCfg,
-			Providers: []model.ProviderProfile{
-				defaultACPProviderProfile(acpCfg),
-			},
-			ActiveProviderID: "acp-default",
+			ACP:              acpCfg,
+			Providers:        providers,
+			ActiveProviderID: activeProviderID,
 			VisionProviderID: "",
 		},
 		Insights: []model.InsightRecord{},
@@ -228,7 +236,11 @@ func normalizeState(st model.AppState) model.AppState {
 		st.Settings.ACP.StockMCPArgs = []string{}
 	}
 	// Migrate or normalize Provider profiles (v3+)
-	if len(st.Settings.Providers) == 0 {
+	isMobile := runtime.GOOS == "ios" || runtime.GOOS == "android"
+	if st.Settings.Providers == nil {
+		st.Settings.Providers = []model.ProviderProfile{}
+	}
+	if len(st.Settings.Providers) == 0 && !isMobile {
 		st.Settings.Providers = []model.ProviderProfile{
 			defaultACPProviderProfile(st.Settings.ACP),
 		}
@@ -265,7 +277,11 @@ func normalizeState(st model.AppState) model.AppState {
 		}
 	}
 	if !seenIDs[st.Settings.ActiveProviderID] {
-		st.Settings.ActiveProviderID = st.Settings.Providers[0].ID
+		if len(st.Settings.Providers) > 0 {
+			st.Settings.ActiveProviderID = st.Settings.Providers[0].ID
+		} else {
+			st.Settings.ActiveProviderID = ""
+		}
 	}
 	if st.Settings.VisionProviderID != "" && !seenIDs[st.Settings.VisionProviderID] {
 		st.Settings.VisionProviderID = ""

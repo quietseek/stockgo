@@ -643,7 +643,6 @@ export function App() {
     return (
       filtered.find((p) => p.id === appState.settings.activeProviderId) ||
       filtered[0] ||
-      list[0] ||
       null
     );
   }, [appState, mobileMode]);
@@ -1178,7 +1177,6 @@ export function App() {
         open={imageImportOpen}
         providers={appState.settings.providers}
         activeProviderId={appState.settings.activeProviderId}
-        visionProviderId={appState.settings.visionProviderId}
         customGroups={appState.settings.customGroups}
         initialFile={pastedImageFile}
         onClose={() => {
@@ -1514,7 +1512,7 @@ export function App() {
               <SegmentedControl
                 value={rightTab}
                 options={[
-                  { value: 'detail', label: '行情详情', icon: <Activity size={12} /> },
+                  { value: 'detail', label: '行情', icon: <Activity size={12} /> },
                   { value: 'ai', label: '分析', icon: <Sparkles size={12} /> },
                 ]}
                 onChange={(v) => setRightTab(v)}

@@ -490,7 +490,7 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
                   type="button"
                   className="mg-composer-provider-btn"
                   onClick={() => setMenuOpen((v) => !v)}
-                  title="切换供应商 / ACP"
+                  title={mobile ? '切换供应商' : '切换供应商 / ACP'}
                 >
                   <span className={`mg-dot ${dotStatusClass}`} />
                   <span className="mg-composer-provider-name">
