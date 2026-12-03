@@ -15,8 +15,11 @@ func TestPortfolioServicePersistenceAndTransactions(t *testing.T) {
 	}
 
 	initial := svc.GetAppState()
-	if len(initial.Watchlist) == 0 {
-		t.Fatalf("expected seeded starter watchlist")
+	if len(initial.Watchlist) != 0 {
+		t.Fatalf("expected empty starter watchlist, got %d", len(initial.Watchlist))
+	}
+	if len(initial.Transactions) != 0 {
+		t.Fatalf("expected empty starter transactions, got %d", len(initial.Transactions))
 	}
 
 	// Add a transaction for a new symbol and verify it auto-adds to watchlist.

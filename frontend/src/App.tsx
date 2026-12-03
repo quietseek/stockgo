@@ -343,9 +343,10 @@ export function App() {
         updateTurnsForKey(targetKey, (prev) =>
           upsertToolBlock(prev, {
             toolCallId: evt.toolCallId || '',
-            title: evt.toolTitle || evt.toolKind || '行情工具',
+            title: evt.toolTitle || '',
             toolKind: evt.toolKind || '',
             status: evt.toolStatus || (evt.type === 'tool_call' ? 'running' : 'completed'),
+            detail: evt.toolDetail || '',
           })
         );
         return;
@@ -720,12 +721,6 @@ export function App() {
     showToast('流水已删除');
   };
 
-  const handleLoadDemoTransactions = async () => {
-    const saved = await backend.loadDemoTransactions();
-    setAppState(saved);
-    showToast('已导入示例持仓流水');
-  };
-
   const handleExportJSON = async () => {
     const raw = await backend.exportStateJSON();
     const blob = new Blob([raw], { type: 'application/json;charset=utf-8' });
@@ -1046,7 +1041,6 @@ export function App() {
           summary={summary}
           selectedSymbol={selectedSymbol}
           hideAmounts={appState.settings.hideAmounts}
-          hasAnyTransactions={appState.transactions.length > 0}
           quotesLoading={quotesLoading}
           filterText={searchText}
           onRefresh={refreshQuotes}
@@ -1063,7 +1057,6 @@ export function App() {
             void openRightPane('ai', item.symbol);
           }}
           onRemoveItem={handleRemoveWatchlist}
-          onLoadDemoTransactions={handleLoadDemoTransactions}
         />
       </div>
 

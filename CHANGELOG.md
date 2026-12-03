@@ -2,6 +2,41 @@
 
 每个版本发布时，GitHub Release 的说明取自本文件对应版本的小节，按「修复问题、新增功能、优化改进、下载地址」组织，没有内容的小节不写。发版前请先在这里补充内容。
 
+## v0.3.0
+
+<!-- 亮点：接入 Android / iOS 原生打包、全面移动端触控交互重构、修复 AI 分析工具显示与思考过程展开 -->
+
+### 修复问题
+
+- **修复分析面板工具名全部显示「行情工具」的问题**：保留并按 `toolCallId` 缓存合并 ACP 工具真实名称、类型与入参/输出摘要，点击可展开查看调用细节。
+- **修复分析面板思考过程展开显示不全与字号偏大**：将思考过程改为可控折叠 Markdown 区块并修正 Flex 压缩截断，正文统一调整为更易读的 `13px` 排版规范。
+- **修复详情页技术信号中文乱码与窄屏截断**：修正 `SIGNAL_META` 14 项技术信号编码乱码，并调整窄屏指标网格列宽避免配对数值被省略号截断。
+- **修复 Android 15 状态栏安全区重叠**：在 `MainActivity` 接入 `WindowInsetsCompat`（`systemBars | displayCutout | ime`）边距适配，避免页面顶入状态栏或被软键盘遮挡。
+
+### 新增功能
+
+- **Wails v3 移动端（Android / iOS）原生打包与 CI 产出**：完成 Go build tag 平台隔离（移动端沙箱目录 + Keychain / Keystore 原生加密存储）、`build/android` Gradle 工程与图标资产、`build/ios` 构建任务，以及 GitHub Actions 自动产出 Android APK 与 iOS 模拟器包。
+- **移动端底部选项抽屉（Bottom Picker Sheet）**：全面移除原生 `<select>`，所有下拉选择、自选分类筛选与供应商切换在移动端自动以全宽底部选项抽屉呈现。
+- **移动端纵向分组设置页**：设置页在移动端改为纵向分组卡片列表 + 二级页面返回导航，取代横向分类栏。
+
+### 优化改进
+
+- **全新安装零演示数据**：移除内置默认自选股与演示持仓流水，新安装启动即为干净空态。
+- **移动端表单与弹层打磨**：统一移动端输入框、选择器与按钮为 `42px` 触控高度，隐藏底部弹框多余的 `×` 关闭图标并支持下滑手势关闭，云端供应商表单窄屏单列排布。
+- **文案精简与统一命名**：全界面「AI 洞察」统一更名为「分析」，精简设置项、分析空态、识图弹窗与关于页的冗余提示文字。
+
+### 下载地址
+
+| 系统 | 安装包 |
+| --- | --- |
+| macOS（Apple 芯片与 Intel 通用） | [StockGo-0.3.0-mac-universal.dmg](https://github.com/quietseek/stockgo/releases/download/v0.3.0/StockGo-0.3.0-mac-universal.dmg) |
+| Windows 10 / 11 | [StockGo-0.3.0-win-x64-setup.exe](https://github.com/quietseek/stockgo/releases/download/v0.3.0/StockGo-0.3.0-win-x64-setup.exe) |
+| Linux（Debian / Ubuntu） | [StockGo-0.3.0-linux-amd64.deb](https://github.com/quietseek/stockgo/releases/download/v0.3.0/StockGo-0.3.0-linux-amd64.deb) |
+| Android（ARM64 真机安装包） | [StockGo-0.3.0-android-arm64.apk](https://github.com/quietseek/stockgo/releases/download/v0.3.0/StockGo-0.3.0-android-arm64.apk) |
+| iOS（Simulator 测试包） | [StockGo-0.3.0-ios-simulator.app.zip](https://github.com/quietseek/stockgo/releases/download/v0.3.0/StockGo-0.3.0-ios-simulator.app.zip) |
+
+> Windows 需要 WebView2 运行时（安装程序会自动补装）；Linux 需要 GTK 4 与 WebKitGTK 6.0（Ubuntu 24.04+ / Debian 13+）；Android 需允许安装未知来源 APK。
+
 ## v0.2.0
 
 <!-- 亮点：单窗自适应工作台、本地 ACP + 云端 API 统一供应商体系、lightweight-charts 专业盘面图表与应用内在线更新 -->

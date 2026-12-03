@@ -23,6 +23,7 @@ describe('chatStream chronological timeline', () => {
       title: 'mcp.stock-sdk.get_kline',
       toolKind: 'mcp',
       status: 'running',
+      detail: '输入: {"symbol":"sh600519"}',
     });
     turns = upsertToolBlock(turns, {
       toolCallId: 't1',
@@ -37,6 +38,8 @@ describe('chatStream chronological timeline', () => {
     expect(blocks.map((b) => b.kind)).toEqual(['thought', 'text', 'tool', 'text']);
     expect(blocks[0].kind === 'thought' && blocks[0].text).toBe('先核对日线数据');
     expect(blocks[1].kind === 'text' && blocks[1].text).toBe('我会先核验行情');
+    expect(blocks[2].kind === 'tool' && blocks[2].title).toBe('mcp.stock-sdk.get_kline');
+    expect(blocks[2].kind === 'tool' && blocks[2].detail).toBe('输入: {"symbol":"sh600519"}');
     expect(blocks[2].kind === 'tool' && blocks[2].status).toBe('completed');
     expect(blocks[3].kind === 'text' && blocks[3].text).toBe('核验完成，结论如下');
     expect(extractTurnMarkdown(blocks)).toBe('我会先核验行情\n\n核验完成，结论如下');

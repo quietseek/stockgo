@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   AlertCircle,
   ArrowUp,
+  Brain,
   Check,
   ChevronDown,
+  ChevronRight,
   History,
   Loader2,
   Paperclip,
@@ -69,40 +72,91 @@ function scopeBadgeLabel(rec: InsightRecord): string {
   return '对话';
 }
 
+const ThoughtBlockView: React.FC<{ text: string }> = ({ text }) => {
+  const [open, setOpen] = useState(false);
+  const cleaned = text.trim();
+  if (!cleaned) return null;
+
+  return (
+    <div className="ai-thought-block">
+      <button
+        type="button"
+        className={`ai-thought-toggle ${open ? 'is-open' : ''}`}
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+      >
+        <Brain size={12} />
+        <span>思考过程</span>
+        <ChevronRight size={12} className="ai-thought-caret" />
+      </button>
+      {open && (
+        <div className="ai-thought-body">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{cleaned}</ReactMarkdown>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const ToolBlockView: React.FC<{
+  block: Extract<AssistantBlock, { kind: 'tool' }>;
+}> = ({ block }) => {
+  const [open, setOpen] = useState(false);
+  const st = (block.status || '').toLowerCase();
+  const isDone = st === 'completed' || st === 'done' || st === 'succeeded';
+  const isErr = st === 'failed' || st === 'error' || st === 'cancelled';
+  const hasDetail = Boolean(block.detail && block.detail.trim());
+
+  return (
+    <div className={`ai-tool-card ${open ? 'is-open' : ''}`}>
+      <div
+        className={`ai-tool-row ${hasDetail ? 'is-clickable' : ''}`}
+        onClick={hasDetail ? () => setOpen((v) => !v) : undefined}
+        role={hasDetail ? 'button' : undefined}
+        tabIndex={hasDetail ? 0 : undefined}
+        onKeyDown={
+          hasDetail
+            ? (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setOpen((v) => !v);
+                }
+              }
+            : undefined
+        }
+      >
+        <span className="ai-tool-name">
+          <Wrench size={11} style={{ flexShrink: 0, opacity: 0.7 }} />
+          <span className="num ai-tool-title">
+            {block.title || block.toolKind || '工具调用'}
+          </span>
+        </span>
+        <span className="ai-tool-status">
+          {isDone ? (
+            <Check size={12} style={{ color: '#16a34a' }} />
+          ) : isErr ? (
+            <AlertCircle size={12} style={{ color: 'var(--up)' }} />
+          ) : (
+            <Loader2 size={11} className="spin" style={{ color: 'var(--text-secondary)' }} />
+          )}
+          {hasDetail && (
+            <ChevronRight size={11} className={`ai-tool-caret ${open ? 'is-open' : ''}`} />
+          )}
+        </span>
+      </div>
+      {open && hasDetail && <pre className="ai-tool-detail num">{block.detail}</pre>}
+    </div>
+  );
+};
+
 const TimelineBlocks: React.FC<{ blocks: AssistantBlock[] }> = ({ blocks }) => (
   <div className="ai-timeline">
     {blocks.map((block) => {
       if (block.kind === 'thought') {
-        return (
-          <details key={block.id} className="ai-thought-block">
-            <summary>思考过程</summary>
-            <div className="ai-thought-body">{block.text}</div>
-          </details>
-        );
+        return <ThoughtBlockView key={block.id} text={block.text} />;
       }
       if (block.kind === 'tool') {
-        const st = (block.status || '').toLowerCase();
-        const isDone = st === 'completed' || st === 'done' || st === 'succeeded';
-        const isErr = st === 'failed' || st === 'error' || st === 'cancelled';
-        return (
-          <div key={block.id} className="ai-tool-row">
-            <span className="ai-tool-name">
-              <Wrench size={11} style={{ flexShrink: 0, opacity: 0.7 }} />
-              <span className="num" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {block.title || block.toolKind || '行情查询'}
-              </span>
-            </span>
-            <span className="ai-tool-status">
-              {isDone ? (
-                <Check size={12} style={{ color: '#16a34a' }} />
-              ) : isErr ? (
-                <AlertCircle size={12} style={{ color: 'var(--up)' }} />
-              ) : (
-                <Loader2 size={11} className="spin" style={{ color: 'var(--text-secondary)' }} />
-              )}
-            </span>
-          </div>
-        );
+        return <ToolBlockView key={block.id} block={block} />;
       }
       if (block.kind === 'plan') {
         return (
@@ -185,7 +239,9 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
   useEffect(() => {
     if (!menuOpen) return;
     const onDocClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('.mg-picker-sheet')) return;
+      if (menuRef.current && !menuRef.current.contains(target)) {
         setMenuOpen(false);
       }
     };
@@ -443,48 +499,108 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
                   <ChevronDown size={12} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
                 </button>
 
-                {menuOpen && (
-                  <div className="mg-provider-dropdown is-upward">
-                    <div className="mg-dropdown-section">切换供应商</div>
-                    {visibleProviders.map((p) => {
-                      const active = activeProvider?.id === p.id;
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          className={`mg-dropdown-item ${active ? 'is-active' : ''}`}
-                          onClick={() => {
+                {menuOpen &&
+                  (mobile || (typeof window !== 'undefined' && window.innerWidth <= 640)
+                    ? createPortal(
+                        <div
+                          className="mg-picker-backdrop"
+                          onClick={(e) => {
+                            e.stopPropagation();
                             setMenuOpen(false);
-                            onSwitchProvider(p);
                           }}
                         >
-                          <span style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
-                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {p.name}
+                          <div
+                            className="mg-picker-sheet"
+                            role="listbox"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <div className="mg-picker-header">
+                              <div className="mg-picker-handle" aria-hidden="true" />
+                              <div className="mg-picker-title">切换供应商</div>
+                            </div>
+                            <div className="mg-picker-list">
+                              {visibleProviders.map((p) => {
+                                const active = activeProvider?.id === p.id;
+                                return (
+                                  <button
+                                    key={p.id}
+                                    type="button"
+                                    className={`mg-picker-option ${active ? 'is-active' : ''}`}
+                                    onClick={() => {
+                                      setMenuOpen(false);
+                                      onSwitchProvider(p);
+                                    }}
+                                  >
+                                    <span className="mg-picker-option-text">
+                                      <span className="mg-picker-option-label">{p.name}</span>
+                                      <span className="mg-picker-option-hint num">
+                                        {p.kind === 'acp' ? '本地 ACP' : p.model || p.kind}
+                                      </span>
+                                    </span>
+                                    {active && <Check size={16} className="mg-select-check" />}
+                                  </button>
+                                );
+                              })}
+                              <div className="mg-picker-divider" />
+                              <button
+                                type="button"
+                                className="mg-picker-option"
+                                onClick={() => {
+                                  setMenuOpen(false);
+                                  onOpenProviderSettings();
+                                }}
+                              >
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                                  <Settings size={15} /> 管理供应商
+                                </span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>,
+                        document.body
+                      )
+                    : (
+                        <div className="mg-provider-dropdown is-upward">
+                          <div className="mg-dropdown-section">切换供应商</div>
+                          {visibleProviders.map((p) => {
+                            const active = activeProvider?.id === p.id;
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                className={`mg-dropdown-item ${active ? 'is-active' : ''}`}
+                                onClick={() => {
+                                  setMenuOpen(false);
+                                  onSwitchProvider(p);
+                                }}
+                              >
+                                <span style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+                                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {p.name}
+                                  </span>
+                                  <span className="num" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                                    {p.kind === 'acp' ? '本地 ACP' : p.model || p.kind}
+                                  </span>
+                                </span>
+                                {active && <Check size={13} />}
+                              </button>
+                            );
+                          })}
+                          <div className="mg-dropdown-divider" />
+                          <button
+                            type="button"
+                            className="mg-dropdown-item"
+                            onClick={() => {
+                              setMenuOpen(false);
+                              onOpenProviderSettings();
+                            }}
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                              <Settings size={12} /> 管理供应商
                             </span>
-                            <span className="num" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
-                              {p.kind === 'acp' ? '本地 ACP' : p.model || p.kind}
-                            </span>
-                          </span>
-                          {active && <Check size={13} />}
-                        </button>
-                      );
-                    })}
-                    <div className="mg-dropdown-divider" />
-                    <button
-                      type="button"
-                      className="mg-dropdown-item"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        onOpenProviderSettings();
-                      }}
-                    >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <Settings size={12} /> 管理供应商配置
-                      </span>
-                    </button>
-                  </div>
-                )}
+                          </button>
+                        </div>
+                      ))}
               </div>
 
               {selectedItem && (

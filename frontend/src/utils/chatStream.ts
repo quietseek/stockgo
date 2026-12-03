@@ -59,7 +59,7 @@ export function appendStreamChunk(
  */
 export function upsertToolBlock(
   turns: ChatTurn[],
-  trace: { toolCallId: string; title: string; toolKind: string; status: string }
+  trace: { toolCallId: string; title: string; toolKind: string; status: string; detail?: string }
 ): ChatTurn[] {
   const copy = ensureAssistantTurn(turns);
   const last = { ...copy[copy.length - 1] };
@@ -77,6 +77,7 @@ export function upsertToolBlock(
         title: trace.title || existing.title,
         toolKind: trace.toolKind || existing.toolKind,
         status: trace.status || existing.status,
+        detail: trace.detail || existing.detail,
       };
     }
   } else {
@@ -87,6 +88,7 @@ export function upsertToolBlock(
       title: trace.title || trace.toolKind || '工具调用',
       toolKind: trace.toolKind || '',
       status: trace.status || 'running',
+      ...(trace.detail ? { detail: trace.detail } : {}),
     });
   }
 

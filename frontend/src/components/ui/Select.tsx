@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
+import { isMobilePlatform } from '../../services/wailsBridge';
 
 export interface SelectOption {
   value: string;
@@ -12,6 +13,7 @@ export interface SelectOption {
 interface SelectProps {
   value: string;
   options: SelectOption[];
+  title?: string;
   placeholder?: string;
   disabled?: boolean;
   className?: string;
@@ -26,23 +28,33 @@ interface MenuPos {
   bottom?: number;
 }
 
+function shouldUseBottomSheet(): boolean {
+  if (isMobilePlatform()) return true;
+  if (typeof window !== 'undefined' && window.innerWidth <= 640) return true;
+  return false;
+}
+
 /**
- * MarkGo-style custom dropdown select rendered in a body portal with automatic
- * upward/downward viewport flipping so it is never clipped inside Bottom Sheets or modals.
+ * Adaptive custom select:
+ * - Desktop: body-portaled popover with automatic upward/downward viewport flipping.
+ * - Mobile: native-feel full-width Bottom Picker Sheet with large touch targets.
  */
 export const Select: React.FC<SelectProps> = ({
   value,
   options,
+  title,
   placeholder = '请选择',
   disabled = false,
   className = '',
   onChange,
 }) => {
   const [open, setOpen] = useState(false);
+  const [sheetMode, setSheetMode] = useState(false);
   const [menuPos, setMenuPos] = useState<MenuPos | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const dragStartYRef = useRef<number | null>(null);
 
   const selected = options.find((o) => o.value === value);
 
@@ -85,24 +97,32 @@ export const Select: React.FC<SelectProps> = ({
       setMenuPos(null);
       return;
     }
-    updatePosition();
+    const mobileSheet = shouldUseBottomSheet();
+    setSheetMode(mobileSheet);
+    if (!mobileSheet) {
+      updatePosition();
+    }
   }, [open, updatePosition]);
 
   useEffect(() => {
     if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    if (sheetMode) {
+      return () => document.removeEventListener('keydown', onKey);
+    }
+
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node;
       if (rootRef.current?.contains(target)) return;
       if (menuRef.current?.contains(target)) return;
       setOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
     const onViewportChange = () => updatePosition();
 
     document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('keydown', onKey);
     window.addEventListener('resize', onViewportChange);
     window.addEventListener('scroll', onViewportChange, true);
     return () => {
@@ -111,7 +131,18 @@ export const Select: React.FC<SelectProps> = ({
       window.removeEventListener('resize', onViewportChange);
       window.removeEventListener('scroll', onViewportChange, true);
     };
-  }, [open, updatePosition]);
+  }, [open, sheetMode, updatePosition]);
+
+  const handleToggle = () => {
+    if (disabled) return;
+    setOpen((v) => !v);
+  };
+
+  const handleSelect = (opt: SelectOption) => {
+    if (opt.disabled) return;
+    onChange(opt.value);
+    setOpen(false);
+  };
 
   return (
     <div ref={rootRef} className={`mg-select ${open ? 'is-open' : ''} ${className}`}>
@@ -120,7 +151,7 @@ export const Select: React.FC<SelectProps> = ({
         type="button"
         className="mg-select-trigger"
         disabled={disabled}
-        onClick={() => setOpen((v) => !v)}
+        onClick={handleToggle}
         aria-haspopup="listbox"
         aria-expanded={open}
       >
@@ -132,48 +163,103 @@ export const Select: React.FC<SelectProps> = ({
       </button>
 
       {open &&
-        menuPos &&
         typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            ref={menuRef}
-            className="mg-select-menu mg-select-menu-portal"
-            role="listbox"
-            style={{
-              left: menuPos.left,
-              width: menuPos.width,
-              top: menuPos.top,
-              bottom: menuPos.bottom,
-              maxHeight: menuPos.maxHeight,
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {options.map((opt) => {
-              const active = opt.value === value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="option"
-                  aria-selected={active}
-                  disabled={opt.disabled}
-                  className={`mg-select-item ${active ? 'is-active' : ''}`}
-                  onClick={() => {
-                    onChange(opt.value);
-                    setOpen(false);
-                  }}
+        (sheetMode
+          ? createPortal(
+              <div
+                className="mg-picker-backdrop"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpen(false);
+                }}
+              >
+                <div
+                  ref={menuRef}
+                  className="mg-picker-sheet"
+                  role="listbox"
+                  onClick={(e) => e.stopPropagation()}
                 >
-                  <span className="mg-select-item-text">
-                    <span className="mg-select-item-label">{opt.label}</span>
-                    {opt.hint && <span className="mg-select-item-hint">{opt.hint}</span>}
-                  </span>
-                  {active && <Check size={13} className="mg-select-check" />}
-                </button>
-              );
-            })}
-          </div>,
-          document.body
-        )}
+                  <div
+                    className="mg-picker-header"
+                    onTouchStart={(e) => {
+                      dragStartYRef.current = e.touches[0]?.clientY ?? null;
+                    }}
+                    onTouchEnd={(e) => {
+                      const startY = dragStartYRef.current;
+                      dragStartYRef.current = null;
+                      const endY = e.changedTouches[0]?.clientY;
+                      if (startY != null && endY != null && endY - startY > 48) {
+                        setOpen(false);
+                      }
+                    }}
+                  >
+                    <div className="mg-picker-handle" aria-hidden="true" />
+                    <div className="mg-picker-title">{title || placeholder}</div>
+                  </div>
+                  <div className="mg-picker-list">
+                    {options.map((opt) => {
+                      const active = opt.value === value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          disabled={opt.disabled}
+                          className={`mg-picker-option ${active ? 'is-active' : ''}`}
+                          onClick={() => handleSelect(opt)}
+                        >
+                          <span className="mg-picker-option-text">
+                            <span className="mg-picker-option-label">{opt.label}</span>
+                            {opt.hint && <span className="mg-picker-option-hint">{opt.hint}</span>}
+                          </span>
+                          {active && <Check size={16} className="mg-select-check" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>,
+              document.body
+            )
+          : menuPos &&
+            createPortal(
+              <div
+                ref={menuRef}
+                className="mg-select-menu mg-select-menu-portal"
+                role="listbox"
+                style={{
+                  left: menuPos.left,
+                  width: menuPos.width,
+                  top: menuPos.top,
+                  bottom: menuPos.bottom,
+                  maxHeight: menuPos.maxHeight,
+                }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                {options.map((opt) => {
+                  const active = opt.value === value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      disabled={opt.disabled}
+                      className={`mg-select-item ${active ? 'is-active' : ''}`}
+                      onClick={() => handleSelect(opt)}
+                    >
+                      <span className="mg-select-item-text">
+                        <span className="mg-select-item-label">{opt.label}</span>
+                        {opt.hint && <span className="mg-select-item-hint">{opt.hint}</span>}
+                      </span>
+                      {active && <Check size={13} className="mg-select-check" />}
+                    </button>
+                  );
+                })}
+              </div>,
+              document.body
+            ))}
     </div>
   );
 };

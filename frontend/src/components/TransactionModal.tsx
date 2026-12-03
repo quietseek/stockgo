@@ -136,8 +136,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 [
                   ['buy', '买入'],
                   ['sell', '卖出'],
-                  ['dividend', '分红 / 送股'],
-                  ['fee', '税费调整'],
+                  ['dividend', '分红'],
+                  ['fee', '税费'],
                 ] as const
               ).map(([k, label]) => (
                 <button
@@ -155,6 +155,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               <div className="field">
                 <label>标的</label>
                 <Select
+                  title="选择标的"
                   value={symbol}
                   disabled={Boolean(editingTx)}
                   options={watchlist.map((w) => ({

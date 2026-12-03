@@ -34,6 +34,13 @@ type permissionWaiter struct {
 	ch chan acp.RequestPermissionResponse
 }
 
+type cachedToolInfo struct {
+	Title  string
+	Kind   string
+	Status string
+	Detail string
+}
+
 // ACPService manages the lifecycle of a local Agent Client Protocol (ACP) subprocess
 // and bridges streaming agent responses, tool calls, and permission prompts to the UI.
 type ACPService struct {
@@ -47,6 +54,7 @@ type ACPService struct {
 	status       model.ACPStatus
 	permissions  map[string]*permissionWaiter
 	collectors   map[string]*strings.Builder
+	tools        map[string]cachedToolInfo
 	recentStderr []string
 	eventSink    func(model.ACPEvent)
 	connectGen   uint64
@@ -57,6 +65,7 @@ func NewACPService() *ACPService {
 	return &ACPService{
 		permissions: make(map[string]*permissionWaiter),
 		collectors:  make(map[string]*strings.Builder),
+		tools:       make(map[string]cachedToolInfo),
 	}
 }
 
@@ -912,6 +921,7 @@ func (s *ACPService) NewSession() (model.ACPStatus, error) {
 	s.status.SessionID = string(sessResp.SessionId)
 	s.status.MCPAttached = mcpAttached
 	s.status.LastError = ""
+	s.tools = make(map[string]cachedToolInfo)
 	statusCopy := s.status
 	s.mu.Unlock()
 
@@ -938,6 +948,7 @@ func (s *ACPService) disconnectAndBumpGen() uint64 {
 	cmd := s.cmd
 	waiters := s.permissions
 	s.permissions = make(map[string]*permissionWaiter)
+	s.tools = make(map[string]cachedToolInfo)
 	s.cmd = nil
 	s.conn = nil
 	s.procCancel = nil
@@ -1318,29 +1329,105 @@ func (b *clientBridge) SessionUpdate(ctx context.Context, n acp.SessionNotificat
 			})
 		}
 	case u.ToolCall != nil:
+		callID := string(u.ToolCall.ToolCallId)
+		name := ""
+		if u.ToolCall.Name != nil {
+			name = strings.TrimSpace(*u.ToolCall.Name)
+		}
+		kind := string(u.ToolCall.Kind)
+		status := string(u.ToolCall.Status)
+		title := resolveToolTitle(u.ToolCall.Title, name, kind, callID, u.ToolCall.RawInput)
+		detail := summarizeToolDetail(u.ToolCall.RawInput, u.ToolCall.RawOutput, u.ToolCall.Content)
+
+		b.svc.mu.Lock()
+		if b.svc.tools == nil {
+			b.svc.tools = make(map[string]cachedToolInfo)
+		}
+		b.svc.tools[callID] = cachedToolInfo{
+			Title:  title,
+			Kind:   kind,
+			Status: status,
+			Detail: detail,
+		}
+		b.svc.mu.Unlock()
+
 		b.svc.emit(model.ACPEvent{
 			Type:       "tool_call",
 			SessionID:  sid,
-			ToolCallID: string(u.ToolCall.ToolCallId),
-			ToolTitle:  u.ToolCall.Title,
-			ToolKind:   string(u.ToolCall.Kind),
-			ToolStatus: string(u.ToolCall.Status),
+			ToolCallID: callID,
+			ToolTitle:  title,
+			ToolKind:   kind,
+			ToolStatus: status,
+			ToolDetail: detail,
 		})
 	case u.ToolCallUpdate != nil:
+		callID := string(u.ToolCallUpdate.ToolCallId)
 		status := ""
 		if st, ok := u.ToolCallUpdate.Status.Value(); ok {
 			status = string(st)
 		}
-		title := ""
+		rawTitle := ""
 		if t, ok := u.ToolCallUpdate.Title.Value(); ok {
-			title = t
+			rawTitle = strings.TrimSpace(t)
 		}
+		rawName := ""
+		if nm, ok := u.ToolCallUpdate.Name.Value(); ok {
+			rawName = strings.TrimSpace(nm)
+		}
+		rawKind := ""
+		if k, ok := u.ToolCallUpdate.Kind.Value(); ok {
+			rawKind = string(k)
+		}
+		var rawIn, rawOut json.RawMessage
+		if in, ok := u.ToolCallUpdate.RawInput.Value(); ok {
+			rawIn = in
+		}
+		if out, ok := u.ToolCallUpdate.RawOutput.Value(); ok {
+			rawOut = out
+		}
+		var content []acp.ToolCallContent
+		if c, ok := u.ToolCallUpdate.Content.Value(); ok {
+			content = c
+		}
+
+		b.svc.mu.Lock()
+		if b.svc.tools == nil {
+			b.svc.tools = make(map[string]cachedToolInfo)
+		}
+		prev := b.svc.tools[callID]
+		kind := prev.Kind
+		if rawKind != "" {
+			kind = rawKind
+		}
+		title := prev.Title
+		if rawTitle != "" || rawName != "" {
+			title = resolveToolTitle(rawTitle, rawName, kind, callID, rawIn)
+		} else if title == "" {
+			title = resolveToolTitle("", "", kind, callID, rawIn)
+		}
+		if status == "" {
+			status = prev.Status
+		}
+		detail := summarizeToolDetail(rawIn, rawOut, content)
+		if detail == "" {
+			detail = prev.Detail
+		}
+		b.svc.tools[callID] = cachedToolInfo{
+			Title:  title,
+			Kind:   kind,
+			Status: status,
+			Detail: detail,
+		}
+		b.svc.mu.Unlock()
+
 		b.svc.emit(model.ACPEvent{
 			Type:       "tool_update",
 			SessionID:  sid,
-			ToolCallID: string(u.ToolCallUpdate.ToolCallId),
+			ToolCallID: callID,
 			ToolTitle:  title,
+			ToolKind:   kind,
 			ToolStatus: status,
+			ToolDetail: detail,
 		})
 	case u.Plan != nil:
 		var lines []string
@@ -1410,4 +1497,100 @@ func (b *clientBridge) CreateElicitation(ctx context.Context, p acp.CreateElicit
 
 func (b *clientBridge) CompleteElicitation(ctx context.Context, p acp.CompleteElicitationNotification) error {
 	return nil
+}
+
+func resolveToolTitle(title, name, kind, callID string, rawInput json.RawMessage) string {
+	clean := func(s string) string {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return ""
+		}
+		for _, prefix := range []string{"mcp__stock-sdk__", "mcp.stock-sdk.", "stock-sdk:"} {
+			if strings.HasPrefix(strings.ToLower(s), prefix) {
+				s = "stock-sdk · " + strings.TrimSpace(s[len(prefix):])
+				break
+			}
+		}
+		return s
+	}
+	if t := clean(title); t != "" {
+		return t
+	}
+	if n := clean(name); n != "" {
+		return n
+	}
+	if len(rawInput) > 0 {
+		var m map[string]any
+		if json.Unmarshal(rawInput, &m) == nil {
+			for _, key := range []string{"command", "cmd", "tool", "query", "symbol", "path"} {
+				if v, ok := m[key].(string); ok && strings.TrimSpace(v) != "" {
+					return truncateRunes(strings.TrimSpace(v), 72)
+				}
+			}
+		}
+	}
+	lowerID := strings.ToLower(strings.TrimSpace(callID))
+	if strings.HasPrefix(lowerID, "guardian_assessment") {
+		return "安全评估"
+	}
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "read":
+		return "读取数据"
+	case "fetch":
+		return "拉取行情"
+	case "search":
+		return "检索信息"
+	case "execute":
+		return "执行命令"
+	case "think":
+		return "推理校验"
+	case "edit":
+		return "编辑文件"
+	default:
+		return "工具调用"
+	}
+}
+
+func summarizeToolDetail(rawInput, rawOutput json.RawMessage, content []acp.ToolCallContent) string {
+	var parts []string
+	if s := compactRawJSON(rawInput, 360); s != "" {
+		parts = append(parts, "输入: "+s)
+	}
+	for _, c := range content {
+		if c.Content != nil && c.Content.Content.Text != nil {
+			txt := strings.TrimSpace(c.Content.Content.Text.Text)
+			if txt != "" {
+				parts = append(parts, truncateRunes(txt, 500))
+				break
+			}
+		}
+	}
+	if len(parts) <= 1 {
+		if s := compactRawJSON(rawOutput, 420); s != "" {
+			parts = append(parts, "输出: "+s)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func compactRawJSON(raw json.RawMessage, maxRunes int) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" || trimmed == "{}" || trimmed == "[]" {
+		return ""
+	}
+	var obj any
+	if err := json.Unmarshal(raw, &obj); err == nil {
+		if b, err := json.Marshal(obj); err == nil {
+			trimmed = string(b)
+		}
+	}
+	return truncateRunes(trimmed, maxRunes)
+}
+
+func truncateRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "…"
 }

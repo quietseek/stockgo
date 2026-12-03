@@ -96,21 +96,14 @@ function getFallbackState(): AppState {
   };
   return {
     version: 3,
-    watchlist: [
-      { symbol: 'sh600519', code: '600519', name: '贵州茅台', market: 'CN', assetType: 'stock', currency: 'CNY', group: '核心白马', note: '', order: 0, addedAt: now },
-      { symbol: 'sz300750', code: '300750', name: '宁德时代', market: 'CN', assetType: 'stock', currency: 'CNY', group: '科技成长', note: '', order: 1, addedAt: now },
-      { symbol: 'sh510300', code: '510300', name: '沪深300ETF', market: 'CN', assetType: 'etf', currency: 'CNY', group: '指数定投', note: '', order: 2, addedAt: now },
-      { symbol: 'hk00700', code: '00700', name: '腾讯控股', market: 'HK', assetType: 'stock', currency: 'HKD', group: '科技成长', note: '', order: 3, addedAt: now },
-      { symbol: 'usNVDA', code: 'NVDA', name: '英伟达', market: 'US', assetType: 'stock', currency: 'USD', group: '科技成长', note: '', order: 4, addedAt: now },
-      { symbol: '110011', code: '110011', name: '易方达中小盘混合', market: 'FUND', assetType: 'fund', currency: 'CNY', group: '指数定投', note: '', order: 5, addedAt: now },
-    ],
+    watchlist: [],
     transactions: [],
     settings: {
       theme: 'dark',
       colorScheme: 'cn',
       refreshIntervalSec: 10,
       hideAmounts: false,
-      customGroups: ['核心白马', '科技成长', '指数定投'],
+      customGroups: [],
       indices: [
         { symbol: 'sh000001', name: '上证指数', market: 'CN' },
         { symbol: 'sz399001', name: '深证成指', market: 'CN' },
@@ -217,20 +210,6 @@ export const backend = {
       return saveFallbackState(st);
     }
     const res = await PortfolioBinding.DeleteTransaction(id);
-    return res as unknown as AppState;
-  },
-
-  async loadDemoTransactions(): Promise<AppState> {
-    if (!isWailsRuntime()) {
-      const st = getFallbackState();
-      st.transactions = [
-        { id: 'demo-1', symbol: 'sh600519', name: '贵州茅台', market: 'CN', type: 'buy', shares: 100, price: 1480, amount: 148000, fee: 35, currency: 'CNY', executedAt: '2026-01-15T10:30', note: '核心仓位建仓' },
-        { id: 'demo-2', symbol: 'sz300750', name: '宁德时代', market: 'CN', type: 'buy', shares: 200, price: 245, amount: 49000, fee: 18, currency: 'CNY', executedAt: '2026-02-06T14:10', note: '回调加仓' },
-        { id: 'demo-3', symbol: 'hk00700', name: '腾讯控股', market: 'HK', type: 'buy', shares: 100, price: 398, amount: 39800, fee: 42, currency: 'HKD', executedAt: '2026-02-20T11:00', note: '港股核心' },
-      ];
-      return saveFallbackState(st);
-    }
-    const res = await PortfolioBinding.LoadDemoTransactions();
     return res as unknown as AppState;
   },
 

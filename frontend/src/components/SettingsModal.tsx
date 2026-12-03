@@ -657,6 +657,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
               <div style={{ width: 170 }}>
                 <Select
+                  title="刷新频率"
                   value={String(draft.refreshIntervalSec || 10)}
                   options={REFRESH_OPTIONS}
                   onChange={(v) => commit((p) => ({ ...p, refreshIntervalSec: Number(v) || 10 }), true)}
@@ -930,6 +931,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             <label className="form-field">
                               <span>协议类型</span>
                               <Select
+                                title="协议类型"
                                 value={p.kind}
                                 options={CLOUD_KIND_OPTIONS}
                                 onChange={(v) => updateCloudProfile(p.id, { kind: v as ProviderKind }, true)}
@@ -1024,6 +1026,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
               <div style={{ width: 210 }}>
                 <Select
+                  title="识图专用"
                   value={draft.visionProviderId || ''}
                   options={visionOptions}
                   onChange={(visionProviderId) => commit((p) => ({ ...p, visionProviderId }), true)}

@@ -516,7 +516,15 @@ export type AssistantBlock =
   | { id: string; kind: 'thought'; text: string }
   | { id: string; kind: 'text'; text: string }
   | { id: string; kind: 'plan'; text: string }
-  | { id: string; kind: 'tool'; toolCallId: string; title: string; toolKind: string; status: string };
+  | {
+      id: string;
+      kind: 'tool';
+      toolCallId: string;
+      title: string;
+      toolKind: string;
+      status: string;
+      detail?: string;
+    };
 
 export interface ChatTurn {
   id: string;

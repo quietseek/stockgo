@@ -345,6 +345,7 @@ export const ImageImportModal: React.FC<ImageImportModalProps> = ({
               {visibleProviders.length > 0 && (
                 <div style={{ width: 158 }}>
                   <Select
+                    title="选择供应商"
                     value={activeVisionProvider?.id || ''}
                     options={visibleProviders.map((p) => ({
                       value: p.id,
@@ -358,6 +359,7 @@ export const ImageImportModal: React.FC<ImageImportModalProps> = ({
 
               <div style={{ width: 122 }}>
                 <Select
+                  title="选择分组"
                   value={group}
                   options={[
                     { value: '默认自选', label: '默认自选' },
@@ -550,6 +552,7 @@ export const ImageImportModal: React.FC<ImageImportModalProps> = ({
                     />
 
                     <Select
+                      title="交易类型"
                       className="mg-select-compact"
                       value={watchOnly ? 'watch' : r.txType}
                       disabled={watchOnly}

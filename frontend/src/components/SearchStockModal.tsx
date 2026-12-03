@@ -109,6 +109,7 @@ export const SearchStockModal: React.FC<SearchStockModalProps> = ({
 
             <div style={{ width: 122, flexShrink: 0 }}>
               <Select
+                title="选择分组"
                 value={group}
                 options={[
                   { value: '默认自选', label: '默认自选' },

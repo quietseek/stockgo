@@ -74,82 +74,15 @@ func defaultState() model.AppState {
 	acpCfg := acpclient.DefaultACPConfig()
 
 	return model.AppState{
-		Version: currentStateVersion,
-		Watchlist: []model.WatchlistItem{
-			{
-				Symbol:    "sh600519",
-				Code:      "600519",
-				Name:      "贵州茅台",
-				Market:    model.MarketCN,
-				AssetType: model.AssetStock,
-				Currency:  model.CurrencyCNY,
-				Group:     "核心白马",
-				Order:     0,
-				AddedAt:   now,
-			},
-			{
-				Symbol:    "sz300750",
-				Code:      "300750",
-				Name:      "宁德时代",
-				Market:    model.MarketCN,
-				AssetType: model.AssetStock,
-				Currency:  model.CurrencyCNY,
-				Group:     "科技成长",
-				Order:     1,
-				AddedAt:   now,
-			},
-			{
-				Symbol:    "sh510300",
-				Code:      "510300",
-				Name:      "沪深300ETF",
-				Market:    model.MarketCN,
-				AssetType: model.AssetETF,
-				Currency:  model.CurrencyCNY,
-				Group:     "指数定投",
-				Order:     2,
-				AddedAt:   now,
-			},
-			{
-				Symbol:    "hk00700",
-				Code:      "00700",
-				Name:      "腾讯控股",
-				Market:    model.MarketHK,
-				AssetType: model.AssetStock,
-				Currency:  model.CurrencyHKD,
-				Group:     "科技成长",
-				Order:     3,
-				AddedAt:   now,
-			},
-			{
-				Symbol:    "usNVDA",
-				Code:      "NVDA",
-				Name:      "英伟达",
-				Market:    model.MarketUS,
-				AssetType: model.AssetStock,
-				Currency:  model.CurrencyUSD,
-				Group:     "科技成长",
-				Order:     4,
-				AddedAt:   now,
-			},
-			{
-				Symbol:    "110011",
-				Code:      "110011",
-				Name:      "易方达中小盘混合",
-				Market:    model.MarketFund,
-				AssetType: model.AssetFund,
-				Currency:  model.CurrencyCNY,
-				Group:     "指数定投",
-				Order:     5,
-				AddedAt:   now,
-			},
-		},
+		Version:      currentStateVersion,
+		Watchlist:    []model.WatchlistItem{},
 		Transactions: []model.Transaction{},
 		Settings: model.AppSettings{
 			Theme:              "dark",
 			ColorScheme:        "cn",
 			RefreshIntervalSec: 10,
 			HideAmounts:        false,
-			CustomGroups:       []string{"核心白马", "科技成长", "指数定投"},
+			CustomGroups:       []string{},
 			Indices: []model.IndexConfig{
 				{Symbol: "sh000001", Name: "上证指数", Market: model.MarketCN},
 				{Symbol: "sz399001", Name: "深证成指", Market: model.MarketCN},
@@ -592,111 +525,6 @@ func (s *PortfolioService) DeleteTransaction(id string) (model.AppState, error) 
 		}
 	}
 	s.state.Transactions = filtered
-	return s.state, s.saveLocked()
-}
-
-// LoadDemoTransactions populates realistic sample trades (buy/sell/dividend/fee) for previewing ledger metrics.
-func (s *PortfolioService) LoadDemoTransactions() (model.AppState, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	demos := []model.Transaction{
-		{
-			ID:         uuid.NewString(),
-			Symbol:     "sh600519",
-			Name:       "贵州茅台",
-			Market:     model.MarketCN,
-			Type:       model.TxBuy,
-			Shares:     100,
-			Price:      1480.0,
-			Fee:        28.5,
-			Currency:   model.CurrencyCNY,
-			ExecutedAt: "2026-06-18T10:15",
-			Note:       "回踩年线建仓",
-		},
-		{
-			ID:         uuid.NewString(),
-			Symbol:     "sh600519",
-			Name:       "贵州茅台",
-			Market:     model.MarketCN,
-			Type:       model.TxDividend,
-			Shares:     0,
-			Price:      0,
-			Amount:     2388.0,
-			Fee:        0,
-			Currency:   model.CurrencyCNY,
-			ExecutedAt: "2026-08-20T09:30",
-			Note:       "年度现金分红",
-		},
-		{
-			ID:         uuid.NewString(),
-			Symbol:     "sz300750",
-			Name:       "宁德时代",
-			Market:     model.MarketCN,
-			Type:       model.TxBuy,
-			Shares:     400,
-			Price:      215.5,
-			Fee:        19.2,
-			Currency:   model.CurrencyCNY,
-			ExecutedAt: "2026-07-04T14:20",
-			Note:       "中报业绩预期买入",
-		},
-		{
-			ID:         uuid.NewString(),
-			Symbol:     "sz300750",
-			Name:       "宁德时代",
-			Market:     model.MarketCN,
-			Type:       model.TxSell,
-			Shares:     100,
-			Price:      252.0,
-			Fee:        31.8,
-			Currency:   model.CurrencyCNY,
-			ExecutedAt: "2026-09-12T10:45",
-			Note:       "波段止盈 1/4 仓位",
-		},
-		{
-			ID:         uuid.NewString(),
-			Symbol:     "sh510300",
-			Name:       "沪深300ETF",
-			Market:     model.MarketCN,
-			Type:       model.TxBuy,
-			Shares:     10000,
-			Price:      3.82,
-			Fee:        5.0,
-			Currency:   model.CurrencyCNY,
-			ExecutedAt: "2026-05-15T14:50",
-			Note:       "指数底仓配置",
-		},
-		{
-			ID:         uuid.NewString(),
-			Symbol:     "hk00700",
-			Name:       "腾讯控股",
-			Market:     model.MarketHK,
-			Type:       model.TxBuy,
-			Shares:     200,
-			Price:      388.0,
-			Fee:        95.0,
-			Currency:   model.CurrencyHKD,
-			ExecutedAt: "2026-07-22T11:05",
-			Note:       "港股核心科技配置",
-		},
-		{
-			ID:         uuid.NewString(),
-			Symbol:     "usNVDA",
-			Name:       "英伟达",
-			Market:     model.MarketUS,
-			Type:       model.TxBuy,
-			Shares:     80,
-			Price:      118.5,
-			Fee:        4.5,
-			Currency:   model.CurrencyUSD,
-			ExecutedAt: "2026-08-05T21:45",
-			Note:       "AI 算力主线建仓",
-		},
-	}
-
-	s.state.Transactions = append(s.state.Transactions, demos...)
-	sortTransactions(s.state.Transactions)
 	return s.state, s.saveLocked()
 }
 

@@ -6,11 +6,11 @@
 name: "stockgo"
 arch: ${GOARCH}
 platform: "linux"
-version: "0.2.0"
+version: "0.3.0"
 section: "default"
 priority: "extra"
 maintainer: "quietseek <quietseek@users.noreply.github.com>"
-description: "iTab 风格自选股收益看板与 ACP AI 洞察桌面应用"
+description: "跨市场自选股收益看板与智能分析应用"
 vendor: "quietseek"
 homepage: "https://github.com/quietseek/stockgo"
 license: "MIT"

@@ -159,6 +159,7 @@ type InsightBlock struct {
 	Title      string `json:"title,omitempty"`
 	ToolKind   string `json:"toolKind,omitempty"`
 	Status     string `json:"status,omitempty"`
+	Detail     string `json:"detail,omitempty"`
 }
 
 // InsightRecord stores a saved AI insight conversation or report.

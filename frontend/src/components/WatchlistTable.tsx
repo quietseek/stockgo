@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDownUp,
   Check,
@@ -20,6 +21,7 @@ import type {
   PortfolioSummary,
   WatchlistItem,
 } from '../types/domain';
+import { isMobilePlatform } from '../services/wailsBridge';
 import {
   formatMoney,
   formatPercent,
@@ -36,7 +38,6 @@ interface WatchlistTableProps {
   summary: PortfolioSummary;
   selectedSymbol: string | null;
   hideAmounts: boolean;
-  hasAnyTransactions: boolean;
   quotesLoading: boolean;
   filterText: string;
   onRefresh: () => void;
@@ -45,7 +46,6 @@ interface WatchlistTableProps {
   onAddTransactionFor: (item: WatchlistItem) => void;
   onDiagnoseAI: (item: WatchlistItem) => void;
   onRemoveItem: (symbol: string) => void;
-  onLoadDemoTransactions: () => void;
 }
 
 type SortKey = 'order' | 'changePercent' | 'price' | 'unrealizedPnl';
@@ -70,7 +70,6 @@ export const WatchlistTable: React.FC<WatchlistTableProps> = ({
   summary,
   selectedSymbol,
   hideAmounts,
-  hasAnyTransactions,
   quotesLoading,
   filterText,
   onRefresh,
@@ -79,7 +78,6 @@ export const WatchlistTable: React.FC<WatchlistTableProps> = ({
   onAddTransactionFor,
   onDiagnoseAI,
   onRemoveItem,
-  onLoadDemoTransactions,
 }) => {
   const [activeTab, setActiveTab] = useState<string>('ALL');
   const [sortKey, setSortKey] = useState<SortKey>('order');
@@ -91,7 +89,9 @@ export const WatchlistTable: React.FC<WatchlistTableProps> = ({
   useEffect(() => {
     if (!filterMenuOpen) return;
     const onDocClick = (e: MouseEvent) => {
-      if (filterMenuRef.current && !filterMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('.mg-picker-sheet')) return;
+      if (filterMenuRef.current && !filterMenuRef.current.contains(target)) {
         setFilterMenuOpen(false);
       }
     };
@@ -215,46 +215,84 @@ export const WatchlistTable: React.FC<WatchlistTableProps> = ({
             <ChevronDown size={12} className="mg-wl-filter-caret" />
           </button>
 
-          {filterMenuOpen && (
-            <div className="mg-wl-filter-menu" role="listbox">
-              {tabs.map((t, idx) => {
-                const prevGroup = idx > 0 ? tabs[idx - 1].group : undefined;
-                const showGroup = t.group && t.group !== prevGroup;
-                const isActive = activeTab === t.id;
-                return (
-                  <React.Fragment key={t.id}>
-                    {showGroup && <div className="mg-dropdown-section">{t.group}</div>}
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={isActive}
-                      className={`mg-dropdown-item ${isActive ? 'is-active' : ''}`}
-                      onClick={() => {
-                        setActiveTab(t.id);
-                        setFilterMenuOpen(false);
-                      }}
+          {filterMenuOpen &&
+            (isMobilePlatform() || (typeof window !== 'undefined' && window.innerWidth <= 640)
+              ? createPortal(
+                  <div
+                    className="mg-picker-backdrop"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setFilterMenuOpen(false);
+                    }}
+                  >
+                    <div
+                      className="mg-picker-sheet"
+                      role="listbox"
+                      onClick={(e) => e.stopPropagation()}
                     >
-                      <span>{t.label}</span>
-                      {isActive && <Check size={12} />}
-                    </button>
-                  </React.Fragment>
-                );
-              })}
-            </div>
-          )}
+                      <div className="mg-picker-header">
+                        <div className="mg-picker-handle" aria-hidden="true" />
+                        <div className="mg-picker-title">筛选分类</div>
+                      </div>
+                      <div className="mg-picker-list">
+                        {tabs.map((t, idx) => {
+                          const prevGroup = idx > 0 ? tabs[idx - 1].group : undefined;
+                          const showGroup = t.group && t.group !== prevGroup;
+                          const isActive = activeTab === t.id;
+                          return (
+                            <React.Fragment key={t.id}>
+                              {showGroup && <div className="mg-picker-group-label">{t.group}</div>}
+                              <button
+                                type="button"
+                                role="option"
+                                aria-selected={isActive}
+                                className={`mg-picker-option ${isActive ? 'is-active' : ''}`}
+                                onClick={() => {
+                                  setActiveTab(t.id);
+                                  setFilterMenuOpen(false);
+                                }}
+                              >
+                                <span className="mg-picker-option-label">{t.label}</span>
+                                {isActive && <Check size={16} className="mg-select-check" />}
+                              </button>
+                            </React.Fragment>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>,
+                  document.body
+                )
+              : (
+                  <div className="mg-wl-filter-menu" role="listbox">
+                    {tabs.map((t, idx) => {
+                      const prevGroup = idx > 0 ? tabs[idx - 1].group : undefined;
+                      const showGroup = t.group && t.group !== prevGroup;
+                      const isActive = activeTab === t.id;
+                      return (
+                        <React.Fragment key={t.id}>
+                          {showGroup && <div className="mg-dropdown-section">{t.group}</div>}
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={isActive}
+                            className={`mg-dropdown-item ${isActive ? 'is-active' : ''}`}
+                            onClick={() => {
+                              setActiveTab(t.id);
+                              setFilterMenuOpen(false);
+                            }}
+                          >
+                            <span>{t.label}</span>
+                            {isActive && <Check size={12} />}
+                          </button>
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
+                ))}
         </div>
 
         <div className="mg-wl-actions">
-          {watchlist.length > 0 && !hasAnyTransactions && (
-            <button
-              type="button"
-              className="mg-icon-btn"
-              onClick={onLoadDemoTransactions}
-              title="载入演示持仓流水"
-            >
-              <span style={{ fontSize: 11 }}>演示</span>
-            </button>
-          )}
           <button
             type="button"
             className="mg-icon-btn"
