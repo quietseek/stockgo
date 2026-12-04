@@ -632,6 +632,23 @@ export interface ChatTurn {
   createdAt: string;
 }
 
+export interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface InsightSessionSummary {
+  sessionId: string;
+  title: string;
+  scope: InsightScope;
+  symbol: string;
+  turnCount: number;
+  agentName: string;
+  createdAt: string;
+  updatedAt: string;
+  records: InsightRecord[];
+}
+
 export interface ExtractedImportItem {
   name: string;
   code: string;

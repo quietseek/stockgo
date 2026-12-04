@@ -118,4 +118,15 @@ func TestPortfolioServicePersistenceAndTransactions(t *testing.T) {
 	if len(gotInsights) != 1 || gotInsights[0].Symbol != "sh600519" || len(gotInsights[0].Blocks) != 2 {
 		t.Fatalf("persisted insight mismatch: %+v", gotInsights)
 	}
+
+	// Verify DeleteInsightSession removes all turns belonging to a session without touching others.
+	_, _ = reloadedAgain.SaveInsight(model.InsightRecord{SessionID: "sess-del", Title: "T1", Scope: "stock", Symbol: "sh600519", Prompt: "Q1", Response: "A1"})
+	_, _ = reloadedAgain.SaveInsight(model.InsightRecord{SessionID: "sess-del", Title: "T2", Scope: "stock", Symbol: "sh600519", Prompt: "Q2", Response: "A2"})
+	afterDel, err := reloadedAgain.DeleteInsightSession("sess-del")
+	if err != nil {
+		t.Fatalf("DeleteInsightSession failed: %v", err)
+	}
+	if len(afterDel.Insights) != 1 || afterDel.Insights[0].SessionID == "sess-del" {
+		t.Fatalf("expected only original insight to remain, got %+v", afterDel.Insights)
+	}
 }

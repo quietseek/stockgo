@@ -31,13 +31,16 @@ const defaultMarketSystemPrompt = `你是 StockGo 内置的跨市场（A股 / �
 // ProviderService unifies local ACP agents (desktop) and cloud HTTP APIs (desktop + mobile)
 // behind a single streaming interface.
 type ProviderService struct {
-	mu          sync.Mutex
-	app         *application.App
-	acp         *acpclient.ACPService
-	active      model.ProviderProfile
-	status      model.ProviderStatus
-	httpHistory []chatMsg
-	httpCancel  context.CancelFunc
+	mu               sync.Mutex
+	app              *application.App
+	acp              *acpclient.ACPService
+	active           model.ProviderProfile
+	status           model.ProviderStatus
+	httpSessions     map[string][]chatMsg
+	httpSessionOrder []string
+	httpCancel       context.CancelFunc
+	acpSessionKey    string
+	activeSessionID  string
 }
 
 // NewProviderService constructs a ProviderService wrapping an ACPService.
@@ -46,7 +49,8 @@ func NewProviderService(acpSvc *acpclient.ACPService) *ProviderService {
 		acpSvc = acpclient.NewACPService()
 	}
 	ps := &ProviderService{
-		acp: acpSvc,
+		acp:          acpSvc,
+		httpSessions: make(map[string][]chatMsg),
 	}
 	acpSvc.SetEventSink(ps.forwardACPEvent)
 	return ps
@@ -97,6 +101,8 @@ func (s *ProviderService) SelectProvider(profile model.ProviderProfile) (model.P
 		s.httpCancel = nil
 	}
 	s.active = profile
+	s.acpSessionKey = ""
+	s.activeSessionID = ""
 	s.mu.Unlock()
 
 	if profile.Kind == model.ProviderACP {
@@ -135,8 +141,10 @@ func (s *ProviderService) SelectProvider(profile model.ProviderProfile) (model.P
 	}
 
 	s.mu.Lock()
-	s.httpHistory = nil
-	sid := "http-" + uuid.NewString()[:8]
+	if s.httpSessions == nil {
+		s.httpSessions = make(map[string][]chatMsg)
+	}
+	sid := "sess-" + uuid.NewString()[:8]
 	ps := model.ProviderStatus{
 		ProviderID:   profile.ID,
 		ProviderName: profile.Name,
@@ -158,7 +166,10 @@ func (s *ProviderService) Disconnect() error {
 	kind := s.active.Kind
 	cancel := s.httpCancel
 	s.httpCancel = nil
-	s.httpHistory = nil
+	s.httpSessions = make(map[string][]chatMsg)
+	s.httpSessionOrder = nil
+	s.acpSessionKey = ""
+	s.activeSessionID = ""
 	profile := s.active
 	s.mu.Unlock()
 
@@ -183,6 +194,8 @@ func (s *ProviderService) Disconnect() error {
 func (s *ProviderService) NewSession() (model.ProviderStatus, error) {
 	s.mu.Lock()
 	profile := s.active
+	s.acpSessionKey = ""
+	s.activeSessionID = ""
 	s.mu.Unlock()
 
 	if profile.Kind == model.ProviderACP {
@@ -196,8 +209,7 @@ func (s *ProviderService) NewSession() (model.ProviderStatus, error) {
 	}
 
 	s.mu.Lock()
-	s.httpHistory = nil
-	s.status.SessionID = "http-" + uuid.NewString()[:8]
+	s.status.SessionID = "sess-" + uuid.NewString()[:8]
 	s.status.LastError = ""
 	ps := s.status
 	s.mu.Unlock()
@@ -205,27 +217,71 @@ func (s *ProviderService) NewSession() (model.ProviderStatus, error) {
 	return ps, nil
 }
 
-// SendPrompt dispatches a user prompt to either the active local ACP agent or a cloud HTTP Provider.
+// SendPrompt dispatches a user prompt on the current session (kept for compatibility).
 func (s *ProviderService) SendPrompt(profile model.ProviderProfile, prompt string, systemContext string) error {
+	s.mu.Lock()
+	sid := s.status.SessionID
+	s.mu.Unlock()
+	return s.SendSessionPrompt(profile, sid, nil, prompt, systemContext)
+}
+
+// SendSessionPrompt dispatches a user prompt strictly isolated to the given sessionID.
+// When history is provided (e.g. resuming a persisted session), the backend aligns its
+// conversation state to that exact history so different topics/stocks never leak context.
+func (s *ProviderService) SendSessionPrompt(
+	profile model.ProviderProfile,
+	sessionID string,
+	history []model.ChatMessage,
+	prompt string,
+	systemContext string,
+) error {
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
 		return errors.New("消息不能为空")
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		sessionID = "sess-" + uuid.NewString()[:8]
 	}
 
 	if profile.Kind == model.ProviderACP {
 		// Ensure ACP is connected if switching or cold.
 		s.mu.Lock()
 		sameACP := s.active.Kind == model.ProviderACP && s.active.ID == profile.ID && s.status.Connected
+		prevKey := s.acpSessionKey
 		s.active = profile
 		s.mu.Unlock()
+
+		needFreshACP := !sameACP
 		if !sameACP {
 			if _, err := s.SelectProvider(profile); err != nil {
 				return err
 			}
+			prevKey = ""
 		}
+
+		// Isolate ACP context whenever switching to a different logical session.
+		switchedSession := prevKey != sessionID
+		if switchedSession && !needFreshACP {
+			if _, err := s.acp.NewSession(); err != nil {
+				return err
+			}
+		}
+
+		s.mu.Lock()
+		s.acpSessionKey = sessionID
+		s.activeSessionID = sessionID
+		s.status.SessionID = sessionID
+		s.mu.Unlock()
+
 		fullPrompt := prompt
-		if strings.TrimSpace(systemContext) != "" && !strings.Contains(prompt, systemContext) {
-			fullPrompt = systemContext + "\n\n" + prompt
+		if switchedSession && len(history) > 0 {
+			if recap := formatHistoryRecapForACP(history); recap != "" {
+				fullPrompt = recap + "\n\n【本轮新问题】\n" + fullPrompt
+			}
+		}
+		if strings.TrimSpace(systemContext) != "" && !strings.Contains(fullPrompt, systemContext) {
+			fullPrompt = systemContext + "\n\n" + fullPrompt
 		}
 		return s.acp.SendPrompt(fullPrompt)
 	}
@@ -239,20 +295,24 @@ func (s *ProviderService) SendPrompt(profile model.ProviderProfile, prompt strin
 		s.mu.Unlock()
 		return errors.New("当前已有分析正在进行中")
 	}
-	if s.active.ID != profile.ID || s.active.Kind != profile.Kind {
-		s.httpHistory = nil
-		s.status.SessionID = "http-" + uuid.NewString()[:8]
-	}
-	if s.status.SessionID == "" {
-		s.status.SessionID = "http-" + uuid.NewString()[:8]
+	if s.httpSessions == nil {
+		s.httpSessions = make(map[string][]chatMsg)
 	}
 	s.active = profile
-	sessionID := s.status.SessionID
-	s.httpHistory = append(s.httpHistory, chatMsg{Role: "user", Content: prompt})
-	if len(s.httpHistory) > 20 {
-		s.httpHistory = append([]chatMsg(nil), s.httpHistory[len(s.httpHistory)-20:]...)
+	s.activeSessionID = sessionID
+
+	var baseHistory []chatMsg
+	if len(history) > 0 {
+		baseHistory = sanitizeChatHistory(history)
+	} else if existing, ok := s.httpSessions[sessionID]; ok {
+		baseHistory = append([]chatMsg(nil), existing...)
 	}
-	historyCopy := append([]chatMsg(nil), s.httpHistory...)
+	baseHistory = append(baseHistory, chatMsg{Role: "user", Content: prompt})
+	if len(baseHistory) > 20 {
+		baseHistory = append([]chatMsg(nil), baseHistory[len(baseHistory)-20:]...)
+	}
+	s.storeSessionHistoryLocked(sessionID, baseHistory)
+	historyCopy := append([]chatMsg(nil), baseHistory...)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	s.httpCancel = cancel
@@ -291,7 +351,12 @@ func (s *ProviderService) SendPrompt(profile model.ProviderProfile, prompt strin
 		} else {
 			s.status.LastError = ""
 			if strings.TrimSpace(reply) != "" {
-				s.httpHistory = append(s.httpHistory, chatMsg{Role: "assistant", Content: reply})
+				cur := append([]chatMsg(nil), s.httpSessions[sessionID]...)
+				cur = append(cur, chatMsg{Role: "assistant", Content: reply})
+				if len(cur) > 20 {
+					cur = append([]chatMsg(nil), cur[len(cur)-20:]...)
+				}
+				s.storeSessionHistoryLocked(sessionID, cur)
 			}
 		}
 		finalStatus := s.status
@@ -310,6 +375,75 @@ func (s *ProviderService) SendPrompt(profile model.ProviderProfile, prompt strin
 	}()
 
 	return nil
+}
+
+func sanitizeChatHistory(history []model.ChatMessage) []chatMsg {
+	out := make([]chatMsg, 0, len(history))
+	for _, m := range history {
+		role := strings.ToLower(strings.TrimSpace(m.Role))
+		if role != "user" && role != "assistant" {
+			continue
+		}
+		content := strings.TrimSpace(m.Content)
+		if content == "" {
+			continue
+		}
+		out = append(out, chatMsg{Role: role, Content: content})
+	}
+	if len(out) > 18 {
+		out = out[len(out)-18:]
+	}
+	return out
+}
+
+func formatHistoryRecapForACP(history []model.ChatMessage) string {
+	clean := sanitizeChatHistory(history)
+	if len(clean) == 0 {
+		return ""
+	}
+	if len(clean) > 8 {
+		clean = clean[len(clean)-8:]
+	}
+	var sb strings.Builder
+	sb.WriteString("【以下是该会话之前的对话上下文，请基于此继续回答】\n")
+	for _, m := range clean {
+		label := "用户"
+		if m.Role == "assistant" {
+			label = "助手"
+		}
+		runes := []rune(m.Content)
+		content := m.Content
+		if len(runes) > 1500 {
+			content = string(runes[:1500]) + "…(已截断)"
+		}
+		sb.WriteString(label)
+		sb.WriteString("：\n")
+		sb.WriteString(content)
+		sb.WriteString("\n\n")
+	}
+	return strings.TrimSpace(sb.String())
+}
+
+func (s *ProviderService) storeSessionHistoryLocked(sessionID string, msgs []chatMsg) {
+	if s.httpSessions == nil {
+		s.httpSessions = make(map[string][]chatMsg)
+	}
+	s.httpSessions[sessionID] = msgs
+
+	// Keep most-recent order and cap in-memory sessions to 40.
+	nextOrder := make([]string, 0, len(s.httpSessionOrder)+1)
+	for _, id := range s.httpSessionOrder {
+		if id != sessionID {
+			nextOrder = append(nextOrder, id)
+		}
+	}
+	nextOrder = append(nextOrder, sessionID)
+	for len(nextOrder) > 40 {
+		evict := nextOrder[0]
+		nextOrder = nextOrder[1:]
+		delete(s.httpSessions, evict)
+	}
+	s.httpSessionOrder = nextOrder
 }
 
 // CancelPrompt cancels the currently running ACP or HTTP streaming turn.
@@ -421,17 +555,26 @@ func (s *ProviderService) forwardACPEvent(evt model.ACPEvent) {
 		s.mu.Unlock()
 		return
 	}
+	logicalSessionID := s.activeSessionID
 	var mappedStatus *model.ProviderStatus
 	if evt.Status != nil {
 		ps := acpStatusToProviderStatus(active, *evt.Status)
+		if logicalSessionID != "" {
+			ps.SessionID = logicalSessionID
+		}
 		s.status = ps
 		mappedStatus = &ps
 	}
 	s.mu.Unlock()
 
+	eventSessionID := evt.SessionID
+	if logicalSessionID != "" {
+		eventSessionID = logicalSessionID
+	}
+
 	s.emit(model.ProviderEvent{
 		Type:              evt.Type,
-		SessionID:         evt.SessionID,
+		SessionID:         eventSessionID,
 		Text:              evt.Text,
 		ToolCallID:        evt.ToolCallID,
 		ToolTitle:         evt.ToolTitle,

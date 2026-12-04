@@ -1,9 +1,19 @@
-import type { AssistantBlock, ChatTurn, InsightRecord } from '../types/domain';
+import type {
+  AssistantBlock,
+  ChatMessage,
+  ChatTurn,
+  InsightRecord,
+  InsightSessionSummary,
+} from '../types/domain';
 
 function makeId(): string {
   return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+export function createSessionId(): string {
+  return `sess-${makeId().slice(0, 8)}`;
 }
 
 function ensureAssistantTurn(turns: ChatTurn[]): ChatTurn[] {
@@ -186,4 +196,72 @@ export function insightRecordsToTurns(records: InsightRecord[]): ChatTurn[] {
     });
   }
   return turns;
+}
+
+/**
+ * Groups persisted InsightRecord entries (newest-first) into multi-turn sessions.
+ * Legacy records without a sessionId become single-turn sessions keyed by their record ID.
+ */
+export function groupInsightsIntoSessions(records: InsightRecord[]): InsightSessionSummary[] {
+  const byId = new Map<string, InsightRecord[]>();
+  const order: string[] = [];
+
+  for (const rec of records) {
+    const key = rec.sessionId?.trim() || rec.id;
+    let list = byId.get(key);
+    if (!list) {
+      list = [];
+      byId.set(key, list);
+      order.push(key);
+    }
+    list.push(rec);
+  }
+
+  return order.map((sessionId) => {
+    const group = byId.get(sessionId)!;
+    // group is newest-first; oldest record defines the original topic/scope/symbol.
+    const latest = group[0];
+    const earliest = group[group.length - 1];
+    return {
+      sessionId,
+      title: earliest.title || latest.title || '未命名对话',
+      scope: earliest.scope || latest.scope || 'chat',
+      symbol: earliest.symbol || '',
+      turnCount: group.length,
+      agentName: latest.agentName || earliest.agentName || '',
+      createdAt: earliest.createdAt || latest.createdAt || '',
+      updatedAt: latest.createdAt || earliest.createdAt || '',
+      records: group,
+    };
+  });
+}
+
+/**
+ * Extracts completed user/assistant turns into a compact message history array
+ * suitable for syncing a resumed session with the backend ProviderService.
+ */
+export function buildHistoryMessagesFromTurns(
+  turns: ChatTurn[],
+  maxMessages = 16,
+  maxCharsPerMessage = 6000
+): ChatMessage[] {
+  const messages: ChatMessage[] = [];
+  for (const turn of turns) {
+    if (turn.streaming || turn.error) continue;
+    const raw =
+      turn.role === 'assistant' && turn.blocks && turn.blocks.length > 0
+        ? extractTurnMarkdown(turn.blocks)
+        : turn.content || '';
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const content =
+      trimmed.length > maxCharsPerMessage
+        ? `${trimmed.slice(0, maxCharsPerMessage)}…(历史内容已截断)`
+        : trimmed;
+    messages.push({ role: turn.role, content });
+  }
+  if (messages.length > maxMessages) {
+    return messages.slice(messages.length - maxMessages);
+  }
+  return messages;
 }

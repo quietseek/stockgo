@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"stockgo/internal/model"
 )
@@ -364,5 +365,87 @@ func TestStreamOpenAI_ToolFailureEmitsToolDetail(t *testing.T) {
 	}
 	if !gotFailedDetail {
 		t.Fatalf("expected failed tool_update event to include ToolDetail, got: %+v", events)
+	}
+}
+
+func TestSendSessionPrompt_IsolatesSessionsAndRestoresHistory(t *testing.T) {
+	var seenBodies [][]map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Messages []map[string]any `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode request failed: %v", err)
+		}
+		seenBodies = append(seenBodies, payload.Messages)
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"收到\"}}]}\n\n" + "data: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+
+	svc := NewProviderService(nil)
+	profile := model.ProviderProfile{
+		ID:      "oai-sess",
+		Name:    "OpenAI Session Test",
+		Kind:    model.ProviderOpenAI,
+		BaseURL: srv.URL,
+		APIKey:  "sk-sess",
+		Model:   "gpt-4o-mini",
+	}
+
+	waitIdle := func() {
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if !svc.GetStatus().Busy {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for provider to become idle")
+	}
+
+	// Turn 1 in session A
+	if err := svc.SendSessionPrompt(profile, "sess-A", nil, "分析中芯国际", ""); err != nil {
+		t.Fatalf("sess-A turn 1 failed: %v", err)
+	}
+	waitIdle()
+
+	// Turn 1 in session B must NOT contain session A's messages
+	if err := svc.SendSessionPrompt(profile, "sess-B", nil, "组合复盘", ""); err != nil {
+		t.Fatalf("sess-B turn 1 failed: %v", err)
+	}
+	waitIdle()
+
+	// Turn 2 in session A with explicit restored history
+	resumedHistory := []model.ChatMessage{
+		{Role: "user", Content: "分析中芯国际"},
+		{Role: "assistant", Content: "中芯国际关键支撑 88.5"},
+	}
+	if err := svc.SendSessionPrompt(profile, "sess-A", resumedHistory, "跌破 88.5 怎么办？", ""); err != nil {
+		t.Fatalf("sess-A turn 2 failed: %v", err)
+	}
+	waitIdle()
+
+	if len(seenBodies) != 3 {
+		t.Fatalf("expected 3 HTTP calls, got %d", len(seenBodies))
+	}
+
+	// Session B call should only have system + 1 user message ("组合复盘"), zero mention of 中芯国际
+	rawB, _ := json.Marshal(seenBodies[1])
+	if strings.Contains(string(rawB), "中芯国际") {
+		t.Fatalf("session B leaked session A context: %s", string(rawB))
+	}
+	if len(seenBodies[1]) != 2 {
+		t.Fatalf("expected 2 messages (system + user) in session B, got %d: %s", len(seenBodies[1]), string(rawB))
+	}
+
+	// Resumed Session A call should have system + 2 history + 1 new user = 4 messages, no "组合复盘"
+	rawA2, _ := json.Marshal(seenBodies[2])
+	if strings.Contains(string(rawA2), "组合复盘") {
+		t.Fatalf("session A leaked session B context: %s", string(rawA2))
+	}
+	if len(seenBodies[2]) != 4 || !strings.Contains(string(rawA2), "中芯国际关键支撑 88.5") {
+		t.Fatalf("expected restored history in session A, got %d msgs: %s", len(seenBodies[2]), string(rawA2))
 	}
 }

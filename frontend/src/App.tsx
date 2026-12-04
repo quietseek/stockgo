@@ -25,6 +25,7 @@ import type {
   ChatTurn,
   DetectedEnvironment,
   InsightScope,
+  InsightSessionSummary,
   LiveQuote,
   PendingPermission,
   PriceLevel,
@@ -78,10 +79,12 @@ import {
 import type { BacktestSummary, ScreenerResultRow } from './services/screenerBacktestService';
 import {
   appendStreamChunk,
+  buildHistoryMessagesFromTurns,
+  createSessionId,
   extractTurnMarkdown,
   finishAssistantTurn,
+  groupInsightsIntoSessions,
   insightRecordsToTurns,
-  selectLastSessionRecords,
   upsertPlanBlock,
   upsertToolBlock,
 } from './utils/chatStream';
@@ -117,11 +120,20 @@ const AUTO_EXPAND_WIDTH = 680;
 const AUTO_COLLAPSE_WIDTH = 580;
 
 interface PendingTurnMeta {
+  sessionId: string;
   title: string;
   scope: InsightScope;
   symbol: string;
   prompt: string;
   agentName: string;
+}
+
+interface ActiveChatSession {
+  sessionId: string;
+  title: string;
+  scope: InsightScope;
+  symbol: string;
+  turns: ChatTurn[];
 }
 
 export function App() {
@@ -198,11 +210,12 @@ export function App() {
   const [aboutOpen, setAboutOpen] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState>({ checking: false });
 
-  // Unified Provider & Per-Stock Bound AI chat state
+  // Unified Provider & Isolated Multi-Session AI chat state
   const [detectedEnv, setDetectedEnv] = useState<DetectedEnvironment | null>(null);
   const [providerStatus, setProviderStatus] = useState<ProviderStatus>(DEFAULT_PROVIDER_STATUS);
   const [providerSwitching, setProviderSwitching] = useState(false);
-  const [chatTurnsByKey, setChatTurnsByKey] = useState<Record<string, ChatTurn[]>>({});
+  const [activeSessionId, setActiveSessionId] = useState<string>(() => createSessionId());
+  const [sessionsById, setSessionsById] = useState<Record<string, ActiveChatSession>>({});
   const [pendingPermission, setPendingPermission] = useState<PendingPermission | null>(null);
 
   const [toast, setToast] = useState('');
@@ -210,18 +223,25 @@ export function App() {
   const lastBackExitPromptRef = useRef<number>(0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const pendingMetaRef = useRef<PendingTurnMeta | null>(null);
-  const streamingTargetKeyRef = useRef<string>('__global__');
+  const streamingSessionIdRef = useRef<string>('');
   const prevViewportWidthRef = useRef<number>(
     typeof window !== 'undefined' ? window.innerWidth : 960
   );
   const suppressAutoCollapseUntilRef = useRef<number>(0);
 
-  const updateTurnsForKey = useCallback(
-    (key: string, updater: (prev: ChatTurn[]) => ChatTurn[]) => {
-      setChatTurnsByKey((map) => ({
-        ...map,
-        [key]: updater(map[key] ?? []),
-      }));
+  const updateSessionTurns = useCallback(
+    (sessionId: string, updater: (prev: ChatTurn[]) => ChatTurn[]) => {
+      setSessionsById((map) => {
+        const existing = map[sessionId];
+        if (!existing) return map;
+        return {
+          ...map,
+          [sessionId]: {
+            ...existing,
+            turns: updater(existing.turns),
+          },
+        };
+      });
     },
     []
   );
@@ -429,17 +449,18 @@ export function App() {
         setProviderStatus(evt.status);
         return;
       }
-      const targetKey = streamingTargetKeyRef.current || '__global__';
+      const targetSessionId = streamingSessionIdRef.current || evt.sessionId || '';
+      if (!targetSessionId) return;
       if (evt.type === 'thought_chunk' && evt.text) {
-        updateTurnsForKey(targetKey, (prev) => appendStreamChunk(prev, 'thought', evt.text || ''));
+        updateSessionTurns(targetSessionId, (prev) => appendStreamChunk(prev, 'thought', evt.text || ''));
         return;
       }
       if (evt.type === 'agent_chunk' && evt.text) {
-        updateTurnsForKey(targetKey, (prev) => appendStreamChunk(prev, 'text', evt.text || ''));
+        updateSessionTurns(targetSessionId, (prev) => appendStreamChunk(prev, 'text', evt.text || ''));
         return;
       }
       if (evt.type === 'tool_call' || evt.type === 'tool_update') {
-        updateTurnsForKey(targetKey, (prev) =>
+        updateSessionTurns(targetSessionId, (prev) =>
           upsertToolBlock(prev, {
             toolCallId: evt.toolCallId || '',
             title: evt.toolTitle || '',
@@ -451,7 +472,7 @@ export function App() {
         return;
       }
       if (evt.type === 'plan' && evt.text) {
-        updateTurnsForKey(targetKey, (prev) => upsertPlanBlock(prev, evt.text || ''));
+        updateSessionTurns(targetSessionId, (prev) => upsertPlanBlock(prev, evt.text || ''));
         return;
       }
       if (evt.type === 'permission_request' && evt.permissionId) {
@@ -466,8 +487,9 @@ export function App() {
       }
       if (evt.type === 'prompt_done' || evt.type === 'prompt_error') {
         setPendingPermission(null);
+        streamingSessionIdRef.current = '';
         const errMsg = evt.type === 'prompt_error' ? evt.error || '分析请求失败' : undefined;
-        updateTurnsForKey(targetKey, (prev) => {
+        updateSessionTurns(targetSessionId, (prev) => {
           const next = finishAssistantTurn(prev, errMsg);
           const meta = pendingMetaRef.current;
           pendingMetaRef.current = null;
@@ -478,7 +500,7 @@ export function App() {
               void backend
                 .saveInsight({
                   id: '',
-                  sessionId: evt.sessionId || '',
+                  sessionId: meta.sessionId,
                   title: meta.title,
                   scope: meta.scope,
                   symbol: meta.symbol,
@@ -501,7 +523,7 @@ export function App() {
       unsubState();
       unsubProvider();
     };
-  }, [updateTurnsForKey]);
+  }, [updateSessionTurns]);
 
   // 3. Sync theme & color scheme CSS attributes
   useEffect(() => {
@@ -631,20 +653,32 @@ export function App() {
     return appState.watchlist[0] || null;
   }, [appState, selectedSymbol]);
 
-  // Per-stock bound AI chat key & turns (selecting any stock loads its latest insight, or empty if none)
-  const activeChatKey = selectedItem ? normalizeSymbolKey(selectedItem.symbol) : '__global__';
-  const activeChatTurns = useMemo<ChatTurn[]>(() => {
-    if (Object.prototype.hasOwnProperty.call(chatTurnsByKey, activeChatKey)) {
-      return chatTurnsByKey[activeChatKey];
+  // Grouped historical sessions & current active isolated session
+  const savedSessions = useMemo<InsightSessionSummary[]>(
+    () => groupInsightsIntoSessions(appState?.insights ?? []),
+    [appState?.insights]
+  );
+
+  const activeSession = sessionsById[activeSessionId] ?? null;
+  const activeChatTurns = activeSession?.turns ?? [];
+
+  // Target stock for the active session: stock-bound sessions lock to their own symbol,
+  // global sessions do not hijack selectedItem, and fresh empty sessions follow selectedItem.
+  const sessionTargetItem = useMemo<WatchlistItem | null>(() => {
+    if (activeSession && activeSession.turns.length > 0) {
+      if (!activeSession.symbol) return null;
+      return (
+        appState?.watchlist.find(
+          (w) => normalizeSymbolKey(w.symbol) === normalizeSymbolKey(activeSession.symbol)
+        ) || null
+      );
     }
-    if (!appState) return [];
-    const matching =
-      activeChatKey === '__global__'
-        ? appState.insights.filter((rec) => !rec.symbol)
-        : appState.insights.filter((rec) => normalizeSymbolKey(rec.symbol) === activeChatKey);
-    if (matching.length === 0) return [];
-    return insightRecordsToTurns(selectLastSessionRecords(matching));
-  }, [chatTurnsByKey, activeChatKey, appState?.insights]);
+    return selectedItem;
+  }, [activeSession, appState?.watchlist, selectedItem]);
+
+  const sessionTargetQuote = sessionTargetItem
+    ? quotes[normalizeSymbolKey(sessionTargetItem.symbol)]
+    : undefined;
 
   const selectedQuote = selectedItem ? quotes[normalizeSymbolKey(selectedItem.symbol)] : undefined;
   const selectedPosition = selectedItem ? summary.positions[normalizeSymbolKey(selectedItem.symbol)] : undefined;
@@ -862,7 +896,8 @@ export function App() {
       promptText: string,
       scope: PendingTurnMeta['scope'],
       symbol: string,
-      systemContext = ''
+      systemContext = '',
+      options: { startNewSession?: boolean } = {}
     ) => {
       if (!activeProvider) {
         showToast('请先在设置中配置 Provider');
@@ -876,46 +911,67 @@ export function App() {
         return;
       }
 
-      const targetKey = symbol ? normalizeSymbolKey(symbol) : activeChatKey;
-      streamingTargetKeyRef.current = targetKey;
+      if (providerStatus.busy) {
+        showToast('当前已有分析正在进行中，请稍候或先停止');
+        return;
+      }
+
+      const existingSession = sessionsById[activeSessionId];
+      const shouldCreateNew = Boolean(options.startNewSession) && Boolean(existingSession && existingSession.turns.length > 0);
+      const targetSessionId = shouldCreateNew ? createSessionId() : activeSessionId;
+      const priorTurns = shouldCreateNew ? [] : existingSession?.turns ?? [];
+      const historyPayload = buildHistoryMessagesFromTurns(priorTurns);
+      const resolvedSymbol = shouldCreateNew || priorTurns.length === 0 ? symbol : existingSession?.symbol ?? symbol;
+      const resolvedScope = shouldCreateNew || priorTurns.length === 0 ? scope : existingSession?.scope ?? scope;
+      const resolvedTitle = shouldCreateNew || priorTurns.length === 0 ? displayTitle : existingSession?.title || displayTitle;
+
+      if (shouldCreateNew) {
+        setActiveSessionId(targetSessionId);
+      }
+      streamingSessionIdRef.current = targetSessionId;
 
       const now = new Date().toISOString();
       pendingMetaRef.current = {
+        sessionId: targetSessionId,
         title: displayTitle,
-        scope,
-        symbol: symbol || selectedItem?.symbol || '',
+        scope: resolvedScope,
+        symbol: resolvedSymbol,
         prompt: promptText,
         agentName: activeProvider.name,
       };
 
-      const seedBase = Object.prototype.hasOwnProperty.call(chatTurnsByKey, targetKey)
-        ? chatTurnsByKey[targetKey]
-        : targetKey === activeChatKey
-          ? activeChatTurns
-          : [];
-
-      setChatTurnsByKey((map) => ({
-        ...map,
-        [targetKey]: [
-          ...(Object.prototype.hasOwnProperty.call(map, targetKey) ? map[targetKey] : seedBase),
-          {
-            id: crypto.randomUUID(),
-            role: 'user',
-            title: displayTitle,
-            content: promptText,
-            createdAt: now,
+      setSessionsById((map) => {
+        const cur = shouldCreateNew ? undefined : map[targetSessionId];
+        const baseTurns = cur?.turns ?? [];
+        return {
+          ...map,
+          [targetSessionId]: {
+            sessionId: targetSessionId,
+            title: cur?.title || resolvedTitle,
+            scope: cur?.scope || resolvedScope,
+            symbol: cur ? cur.symbol : resolvedSymbol,
+            turns: [
+              ...baseTurns,
+              {
+                id: crypto.randomUUID(),
+                role: 'user',
+                title: displayTitle,
+                content: promptText,
+                createdAt: now,
+              },
+              {
+                id: crypto.randomUUID(),
+                role: 'assistant',
+                content: '',
+                blocks: [],
+                agentName: activeProvider.name,
+                streaming: true,
+                createdAt: now,
+              },
+            ],
           },
-          {
-            id: crypto.randomUUID(),
-            role: 'assistant',
-            content: '',
-            blocks: [],
-            agentName: activeProvider.name,
-            streaming: true,
-            createdAt: now,
-          },
-        ],
-      }));
+        };
+      });
 
       const profileCtx = formatInvestorProfileContext(appState?.settings.investorProfile);
       let finalSystemContext = systemContext.trim();
@@ -924,78 +980,98 @@ export function App() {
       }
 
       try {
-        await backend.sendProviderPrompt(activeProvider, promptText, finalSystemContext);
+        await backend.sendProviderSessionPrompt(
+          activeProvider,
+          targetSessionId,
+          historyPayload,
+          promptText,
+          finalSystemContext
+        );
       } catch (err) {
         const msg = err instanceof Error ? err.message : '发送失败';
         pendingMetaRef.current = null;
-        updateTurnsForKey(targetKey, (prev) => finishAssistantTurn(prev, msg));
+        streamingSessionIdRef.current = '';
+        updateSessionTurns(targetSessionId, (prev) => finishAssistantTurn(prev, msg));
         showToast(msg);
       }
     },
     [
       activeProvider,
-      activeChatKey,
-      activeChatTurns,
-      chatTurnsByKey,
-      selectedItem,
+      providerStatus.busy,
+      activeSessionId,
+      sessionsById,
       mobileMode,
       appState?.settings.investorProfile,
       showToast,
-      updateTurnsForKey,
+      updateSessionTurns,
     ]
   );
 
-  const buildSelectedContextSummary = useCallback(() => {
-    if (!selectedItem) return '';
-    const lines = [
-      `当前选中标的: ${selectedItem.name} (${selectedItem.symbol}, ${selectedItem.market})`,
-    ];
-    if (selectedQuote) {
-      lines.push(
-        `实时价: ${formatPrice(selectedQuote.price, selectedItem.assetType)} ${selectedQuote.currency} | 涨跌幅: ${formatPercent(selectedQuote.changePercent)}`
-      );
-    }
-    if (selectedPosition && selectedPosition.hasPosition) {
-      lines.push(
-        `持仓: ${selectedPosition.shares} 股 | 成本: ${formatPrice(selectedPosition.avgCost)} | 浮盈: ${formatMoney(selectedPosition.unrealizedPnl, selectedPosition.currency, { signed: true })} (${formatPercent(selectedPosition.unrealizedPnlPct)})`
-      );
-    }
-    return lines.join('\n');
-  }, [selectedItem, selectedQuote, selectedPosition]);
-
-  const handleQuickStockDiagnose = useCallback(async () => {
-    if (!selectedItem || !appState) return;
-    let bundle = detailData;
-    if (!bundle) {
-      try {
-        bundle = await fetchStockDetailBundle(selectedItem.symbol, selectedItem.market, 'daily');
-        setDetailData(bundle);
-      } catch {
-        bundle = null;
+  const buildContextSummaryForItem = useCallback(
+    (item: WatchlistItem | null) => {
+      if (!item) return '';
+      const key = normalizeSymbolKey(item.symbol);
+      const q = quotes[key];
+      const pos = summary.positions[key];
+      const lines = [
+        `当前关联标的: ${item.name} (${item.symbol}, ${item.market})`,
+      ];
+      if (q) {
+        lines.push(
+          `实时价: ${formatPrice(q.price, item.assetType)} ${q.currency} | 涨跌幅: ${formatPercent(q.changePercent)}`
+        );
       }
-    }
-    const prompt = buildStockDiagnosisPrompt({
-      item: selectedItem,
-      quote: selectedQuote,
-      position: selectedPosition,
-      transactions: selectedTransactions,
-      kline: bundle?.kline || [],
-      signals: bundle?.signals || [],
-      fundFlow: bundle?.fundFlowSummary || null,
-      mcpAttached: Boolean(activeProvider?.enableMarketTools),
-      investorProfile: appState.settings.investorProfile,
-    });
-    await dispatchPrompt(`诊断 ${selectedItem.name}`, prompt, 'stock', selectedItem.symbol);
-  }, [
-    selectedItem,
-    appState,
-    detailData,
-    selectedQuote,
-    selectedPosition,
-    selectedTransactions,
-    activeProvider,
-    dispatchPrompt,
-  ]);
+      if (pos && pos.hasPosition) {
+        lines.push(
+          `持仓: ${pos.shares} 股 | 成本: ${formatPrice(pos.avgCost)} | 浮盈: ${formatMoney(pos.unrealizedPnl, pos.currency, { signed: true })} (${formatPercent(pos.unrealizedPnlPct)})`
+        );
+      }
+      return lines.join('\n');
+    },
+    [quotes, summary.positions]
+  );
+
+  const handleQuickStockDiagnose = useCallback(
+    async (overrideItem?: WatchlistItem) => {
+      const target = overrideItem || selectedItem;
+      if (!target || !appState) return;
+      const key = normalizeSymbolKey(target.symbol);
+      const isSameAsSelected = selectedItem && normalizeSymbolKey(selectedItem.symbol) === key;
+      let bundle = isSameAsSelected ? detailData : null;
+      if (!bundle) {
+        try {
+          bundle = await fetchStockDetailBundle(target.symbol, target.market, 'daily');
+          if (isSameAsSelected) setDetailData(bundle);
+        } catch {
+          bundle = null;
+        }
+      }
+      const targetTxs = appState.transactions.filter((t) => normalizeSymbolKey(t.symbol) === key);
+      const prompt = buildStockDiagnosisPrompt({
+        item: target,
+        quote: quotes[key],
+        position: summary.positions[key],
+        transactions: targetTxs,
+        kline: bundle?.kline || [],
+        signals: bundle?.signals || [],
+        fundFlow: bundle?.fundFlowSummary || null,
+        mcpAttached: Boolean(activeProvider?.enableMarketTools),
+        investorProfile: appState.settings.investorProfile,
+      });
+      await dispatchPrompt(`诊断 ${target.name}`, prompt, 'stock', target.symbol, '', {
+        startNewSession: true,
+      });
+    },
+    [
+      selectedItem,
+      appState,
+      detailData,
+      quotes,
+      summary.positions,
+      activeProvider,
+      dispatchPrompt,
+    ]
+  );
 
   const handleQuickPortfolioReview = useCallback(async () => {
     if (!appState) return;
@@ -1006,7 +1082,7 @@ export function App() {
       mcpAttached: Boolean(activeProvider?.enableMarketTools),
       investorProfile: appState.settings.investorProfile,
     });
-    await dispatchPrompt('持仓组合复盘', prompt, 'portfolio', '');
+    await dispatchPrompt('持仓组合复盘', prompt, 'portfolio', '', '', { startNewSession: true });
   }, [appState, quotes, summary, activeProvider, dispatchPrompt]);
 
   const handleQuickMarketBriefing = useCallback(async () => {
@@ -1019,7 +1095,7 @@ export function App() {
       mcpAttached: Boolean(activeProvider?.enableMarketTools),
       investorProfile: appState.settings.investorProfile,
     });
-    await dispatchPrompt('今日盘面速报', prompt, 'market', '');
+    await dispatchPrompt('今日盘面速报', prompt, 'market', '', '', { startNewSession: true });
   }, [appState, indices, quotes, summary, activeProvider, dispatchPrompt]);
 
   const handleQuickBehaviorReview = useCallback(async () => {
@@ -1035,29 +1111,29 @@ export function App() {
       report,
       investorProfile: appState.settings.investorProfile,
     });
-    await dispatchPrompt('交易行为体检', prompt, 'behavior', '');
+    await dispatchPrompt('交易行为体检', prompt, 'behavior', '', '', { startNewSession: true });
   }, [appState, quotes, dispatchPrompt]);
 
-  const handleQuickThesisReview = useCallback(async () => {
-    if (!appState || !selectedItem) return;
-    const prompt = buildThesisReviewPrompt({
-      item: selectedItem,
-      quote: selectedQuote,
-      position: selectedPosition,
-      transactions: selectedTransactions,
-      investorProfile: appState.settings.investorProfile,
-      mcpAttached: Boolean(activeProvider?.enableMarketTools),
-    });
-    await dispatchPrompt(`逻辑回溯 ${selectedItem.name}`, prompt, 'stock', selectedItem.symbol);
-  }, [
-    appState,
-    selectedItem,
-    selectedQuote,
-    selectedPosition,
-    selectedTransactions,
-    activeProvider,
-    dispatchPrompt,
-  ]);
+  const handleQuickThesisReview = useCallback(
+    async (overrideItem?: WatchlistItem) => {
+      const target = overrideItem || selectedItem;
+      if (!appState || !target) return;
+      const key = normalizeSymbolKey(target.symbol);
+      const targetTxs = appState.transactions.filter((t) => normalizeSymbolKey(t.symbol) === key);
+      const prompt = buildThesisReviewPrompt({
+        item: target,
+        quote: quotes[key],
+        position: summary.positions[key],
+        transactions: targetTxs,
+        investorProfile: appState.settings.investorProfile,
+        mcpAttached: Boolean(activeProvider?.enableMarketTools),
+      });
+      await dispatchPrompt(`逻辑回溯 ${target.name}`, prompt, 'stock', target.symbol, '', {
+        startNewSession: true,
+      });
+    },
+    [appState, selectedItem, quotes, summary.positions, activeProvider, dispatchPrompt]
+  );
 
   const handleEvaluatePreTrade = useCallback(
     async (item: WatchlistItem, proposedTx: Transaction, sim: TradeImpactSimulation) => {
@@ -1073,22 +1149,25 @@ export function App() {
         mcpAttached: Boolean(activeProvider?.enableMarketTools),
       });
       const label = proposedTx.type === 'buy' ? '买入前评估' : '卖出前评估';
-      await dispatchPrompt(`${label} ${item.name}`, prompt, 'stock', item.symbol);
+      await dispatchPrompt(`${label} ${item.name}`, prompt, 'stock', item.symbol, '', {
+        startNewSession: true,
+      });
     },
     [appState, openRightPane, quotes, activeProvider, dispatchPrompt]
   );
 
   const handleApplyPriceLevels = useCallback(
-    async (levels: PriceLevel[]) => {
-      if (!selectedItem) return;
+    async (levels: PriceLevel[], targetItem?: WatchlistItem) => {
+      const target = targetItem || sessionTargetItem || selectedItem;
+      if (!target) return;
       const saved = await backend.updateWatchlistItem({
-        ...selectedItem,
+        ...target,
         priceLevels: levels,
       });
       setAppState(saved);
-      showToast(`已将 ${levels.length} 个 AI 关键价位同步到 ${selectedItem.name} K 线图`);
+      showToast(`已将 ${levels.length} 个 AI 关键价位同步到 ${target.name} K 线图`);
     },
-    [selectedItem, showToast]
+    [sessionTargetItem, selectedItem, showToast]
   );
 
   const handleClearPriceLevels = useCallback(
@@ -1116,7 +1195,9 @@ export function App() {
         position: summary.positions[key],
         investorProfile: appState.settings.investorProfile,
       });
-      await dispatchPrompt(`解读 ${item.name} · ${cardTitle}`, prompt, 'stock', item.symbol);
+      await dispatchPrompt(`解读 ${item.name} · ${cardTitle}`, prompt, 'stock', item.symbol, '', {
+        startNewSession: true,
+      });
     },
     [appState, openRightPane, quotes, summary.positions, dispatchPrompt]
   );
@@ -1167,7 +1248,7 @@ export function App() {
         mcpAttached: Boolean(activeProvider?.enableMarketTools),
       });
       const title = `对比 ${items.map((x) => x.name).join(' vs ')}`.slice(0, 40);
-      await dispatchPrompt(title, prompt, 'compare', '');
+      await dispatchPrompt(title, prompt, 'compare', '', '', { startNewSession: true });
     },
     [appState, openRightPane, quotes, summary.positions, activeProvider, dispatchPrompt]
   );
@@ -1189,7 +1270,9 @@ export function App() {
         '',
         '请输出：1) 从估值、动量与风险角度挑出最值得进一步跟踪的 Top 3 并说明理由；2) 指出候选名单中可能存在价值陷阱或高位追涨风险的标的。',
       ].join('\n');
-      await dispatchPrompt(`选股点评：${queryText.slice(0, 24)}`, prompt, 'screener', '');
+      await dispatchPrompt(`选股点评：${queryText.slice(0, 24)}`, prompt, 'screener', '', '', {
+        startNewSession: true,
+      });
     },
     [appState, openRightPane, dispatchPrompt]
   );
@@ -1209,7 +1292,9 @@ export function App() {
         '',
         '请从：1) 策略在该标的历史行情（趋势/震荡）中的适配度；2) 过拟合、滑点与震荡磨损风险；3) 参数优化或与基本面/止损规则结合的实战改进建议三个维度给出精炼分析。',
       ].join('\n');
-      await dispatchPrompt(`回测复盘 ${item.name} · ${bt.strategyLabel}`, prompt, 'backtest', item.symbol);
+      await dispatchPrompt(`回测复盘 ${item.name} · ${bt.strategyLabel}`, prompt, 'backtest', item.symbol, '', {
+        startNewSession: true,
+      });
     },
     [appState, openRightPane, dispatchPrompt]
   );
@@ -1248,7 +1333,9 @@ export function App() {
         investorProfile: appState.settings.investorProfile,
         mcpAttached: Boolean(activeProvider?.enableMarketTools),
       });
-      await dispatchPrompt(`异动归因：${ev.name}`, prompt, 'alert', ev.symbol || '');
+      await dispatchPrompt(`异动归因：${ev.name}`, prompt, 'alert', ev.symbol || '', '', {
+        startNewSession: true,
+      });
     },
     [
       appState,
@@ -1270,7 +1357,7 @@ export function App() {
         report,
         investorProfile: appState.settings.investorProfile,
       });
-      await dispatchPrompt('底层持仓穿透体检', prompt, 'portfolio', '');
+      await dispatchPrompt('底层持仓穿透体检', prompt, 'portfolio', '', '', { startNewSession: true });
     },
     [appState, openRightPane, dispatchPrompt]
   );
@@ -1291,7 +1378,9 @@ export function App() {
         title.slice(0, 38),
         prompt,
         selectedItem ? 'stock' : 'chat',
-        selectedItem ? selectedItem.symbol : ''
+        selectedItem ? selectedItem.symbol : '',
+        '',
+        { startNewSession: true }
       );
     },
     [appState, selectedItem, selectedQuote, selectedPosition, dispatchPrompt]
@@ -1372,7 +1461,9 @@ export function App() {
         kind === 'morning' ? '每日盘前早报' : '每日收盘复盘',
         prompt,
         'market',
-        ''
+        '',
+        '',
+        { startNewSession: true }
       );
     },
     [appState, updateSettings, openRightPane, indices, quotes, summary, activeProvider, dispatchPrompt]
@@ -1450,25 +1541,71 @@ export function App() {
   }, [appState?.settings.briefingSchedule]);
 
   const handleSendChat = useCallback(
-    async (text: string, includeSelectedContext: boolean) => {
-      const ctx = includeSelectedContext ? buildSelectedContextSummary() : '';
-      await dispatchPrompt(
-        text.slice(0, 36),
-        text,
-        selectedItem ? 'stock' : 'chat',
-        selectedItem ? selectedItem.symbol : '',
-        ctx
-      );
+    async (text: string, includeTargetContext: boolean) => {
+      const inExistingSession = Boolean(activeSession && activeSession.turns.length > 0);
+      const targetItem = inExistingSession ? sessionTargetItem : includeTargetContext ? selectedItem : null;
+      const ctx = includeTargetContext && targetItem ? buildContextSummaryForItem(targetItem) : '';
+      const scope: InsightScope = inExistingSession
+        ? activeSession!.scope
+        : targetItem
+          ? 'stock'
+          : 'chat';
+      const symbol = inExistingSession ? activeSession!.symbol : targetItem ? targetItem.symbol : '';
+      await dispatchPrompt(text.slice(0, 36), text, scope, symbol, ctx, { startNewSession: false });
     },
-    [buildSelectedContextSummary, dispatchPrompt, selectedItem]
+    [activeSession, sessionTargetItem, selectedItem, buildContextSummaryForItem, dispatchPrompt]
   );
 
-  const handleNewSession = async () => {
-    setChatTurnsByKey((map) => ({ ...map, [activeChatKey]: [] }));
+  const handleNewSession = useCallback(async () => {
+    if (providerStatus.busy) return;
+    setActiveSessionId(createSessionId());
     setPendingPermission(null);
-    const st = await backend.newProviderSession();
-    setProviderStatus(st);
-  };
+    try {
+      const st = await backend.newProviderSession();
+      setProviderStatus(st);
+    } catch {
+      // Ignore if provider has not been initialized yet
+    }
+  }, [providerStatus.busy]);
+
+  const handleSelectSession = useCallback(
+    (sess: InsightSessionSummary) => {
+      setSessionsById((map) => ({
+        ...map,
+        [sess.sessionId]: {
+          sessionId: sess.sessionId,
+          title: sess.title,
+          scope: sess.scope,
+          symbol: sess.symbol,
+          turns: insightRecordsToTurns(sess.records),
+        },
+      }));
+      setActiveSessionId(sess.sessionId);
+      if (sess.symbol && appState) {
+        const exists = appState.watchlist.find(
+          (w) => normalizeSymbolKey(w.symbol) === normalizeSymbolKey(sess.symbol)
+        );
+        if (exists) setSelectedSymbol(exists.symbol);
+      }
+    },
+    [appState]
+  );
+
+  const handleDeleteSession = useCallback(
+    async (sessionId: string) => {
+      const saved = await backend.deleteInsightSession(sessionId);
+      setAppState(saved);
+      setSessionsById((map) => {
+        const next = { ...map };
+        delete next[sessionId];
+        return next;
+      });
+      if (activeSessionId === sessionId) {
+        setActiveSessionId(createSessionId());
+      }
+    },
+    [activeSessionId]
+  );
 
   const handleToggleMiniCompact = useCallback(async (nextCompact: boolean, preferredHeight: number) => {
     const next = await backend.setMiniLayout(nextCompact, preferredHeight);
@@ -1648,6 +1785,14 @@ export function App() {
             setTxModalOpen(true);
           }}
           onDiagnoseAI={(item) => {
+            if (
+              !providerStatus.busy &&
+              activeSession &&
+              activeSession.turns.length > 0 &&
+              normalizeSymbolKey(activeSession.symbol) !== normalizeSymbolKey(item.symbol)
+            ) {
+              setActiveSessionId(createSessionId());
+            }
             void openRightPane('ai', item.symbol);
           }}
           onRemoveItem={handleRemoveWatchlist}
@@ -1670,6 +1815,9 @@ export function App() {
             setTxModalOpen(true);
           }}
           onReviewPortfolioAI={() => {
+            if (!providerStatus.busy && activeSession && activeSession.turns.length > 0 && activeSession.symbol) {
+              setActiveSessionId(createSessionId());
+            }
             void openRightPane('ai');
           }}
           onRefreshFX={handleRefreshFX}
@@ -1685,11 +1833,23 @@ export function App() {
       activeProvider={activeProvider}
       providerStatus={providerStatus}
       providerSwitching={providerSwitching}
+      watchlist={appState.watchlist}
       selectedItem={selectedItem}
-      selectedPrice={selectedQuote?.price}
+      sessionTargetItem={sessionTargetItem}
+      sessionTargetPrice={sessionTargetQuote?.price}
+      activeSession={
+        activeSession
+          ? {
+              sessionId: activeSession.sessionId,
+              title: activeSession.title,
+              scope: activeSession.scope,
+              symbol: activeSession.symbol,
+            }
+          : null
+      }
       turns={activeChatTurns}
       pendingPermission={pendingPermission}
-      savedInsights={appState.insights}
+      sessions={savedSessions}
       onQuickStockDiagnose={() => void handleQuickStockDiagnose()}
       onQuickPortfolioReview={() => void handleQuickPortfolioReview()}
       onQuickMarketBriefing={() => void handleQuickMarketBriefing()}
@@ -1699,7 +1859,7 @@ export function App() {
         setQuantInitialTab(tab);
         setQuantModalOpen(true);
       }}
-      onApplyPriceLevels={(levels) => void handleApplyPriceLevels(levels)}
+      onApplyPriceLevels={(levels, target) => void handleApplyPriceLevels(levels, target)}
       onExecuteActionProposal={handleExecuteActionProposal}
       onSendReportDoc={(doc, q) => void handleSendReportDoc(doc, q)}
       activeAlertCount={triggeredAlerts.length}
@@ -1728,23 +1888,8 @@ export function App() {
         setPendingPermission(null);
         void backend.respondProviderPermission(pid, oid, cancelled);
       }}
-      onLoadInsight={(rec) => {
-        const key = rec.symbol ? normalizeSymbolKey(rec.symbol) : activeChatKey;
-        if (rec.symbol) {
-          const exists = appState.watchlist.find(
-            (w) => normalizeSymbolKey(w.symbol) === normalizeSymbolKey(rec.symbol)
-          );
-          if (exists) setSelectedSymbol(exists.symbol);
-        }
-        setChatTurnsByKey((map) => ({
-          ...map,
-          [key]: insightRecordsToTurns([rec]),
-        }));
-      }}
-      onDeleteInsight={async (id) => {
-        const saved = await backend.deleteInsight(id);
-        setAppState(saved);
-      }}
+      onSelectSession={handleSelectSession}
+      onDeleteSession={(sid) => void handleDeleteSession(sid)}
     />
   );
 
@@ -1780,7 +1925,7 @@ export function App() {
         } else {
           setRightTab('ai');
         }
-        await handleQuickStockDiagnose();
+        await handleQuickStockDiagnose(item);
       }}
       onUpdateThesis={async (item, thesis) => {
         const saved = await backend.updateWatchlistItem({ ...item, thesis });
@@ -1789,7 +1934,7 @@ export function App() {
       }}
       onReviewThesisAI={async (item) => {
         await openRightPane('ai', item.symbol);
-        await handleQuickThesisReview();
+        await handleQuickThesisReview(item);
       }}
       onClearPriceLevels={handleClearPriceLevels}
       onExplainCardAI={(item, cardTitle, snapshotText) =>

@@ -9,6 +9,7 @@ import type {
   AlertRule as GoAlertRule,
   AppSettings as GoAppSettings,
   BatchImportPayload as GoBatchImportPayload,
+  ChatMessage as GoChatMessage,
   InsightRecord as GoInsightRecord,
   ProviderProfile as GoProviderProfile,
   Transaction as GoTransaction,
@@ -21,6 +22,7 @@ import type {
   AppSettings,
   AppState,
   BatchImportPayload,
+  ChatMessage,
   DetectedEnvironment,
   FxRates,
   ImageImportResult,
@@ -273,6 +275,18 @@ export const backend = {
     return res as unknown as AppState;
   },
 
+  async deleteInsightSession(sessionId: string): Promise<AppState> {
+    if (!isWailsRuntime()) {
+      const st = getFallbackState();
+      st.insights = st.insights.filter(
+        (i) => !(i.sessionId === sessionId || (!i.sessionId && i.id === sessionId))
+      );
+      return saveFallbackState(st);
+    }
+    const res = await PortfolioBinding.DeleteInsightSession(sessionId);
+    return res as unknown as AppState;
+  },
+
   async saveAlertRule(rule: AlertRule): Promise<AppState> {
     if (!isWailsRuntime()) {
       const st = getFallbackState();
@@ -483,6 +497,25 @@ export const backend = {
       throw new Error('请在桌面或移动端应用内发送分析请求');
     }
     await ProviderBinding.SendPrompt(profile as unknown as GoProviderProfile, prompt, systemContext);
+  },
+
+  async sendProviderSessionPrompt(
+    profile: ProviderProfile,
+    sessionId: string,
+    history: ChatMessage[],
+    prompt: string,
+    systemContext = ''
+  ): Promise<void> {
+    if (!isWailsRuntime()) {
+      throw new Error('请在桌面或移动端应用内发送分析请求');
+    }
+    await ProviderBinding.SendSessionPrompt(
+      profile as unknown as GoProviderProfile,
+      sessionId,
+      history as unknown as GoChatMessage[],
+      prompt,
+      systemContext
+    );
   },
 
   async cancelProviderPrompt(): Promise<void> {

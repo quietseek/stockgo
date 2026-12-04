@@ -13,6 +13,7 @@ import {
   History,
   LineChart,
   Loader2,
+  MessageSquare,
   Paperclip,
   Settings,
   ShieldAlert,
@@ -27,7 +28,8 @@ import {
 import type {
   AssistantBlock,
   ChatTurn,
-  InsightRecord,
+  InsightScope,
+  InsightSessionSummary,
   PendingPermission,
   PriceLevel,
   ProviderProfile,
@@ -83,37 +85,47 @@ function describeActionProposal(act: AIActionProposal): { badge: string; title: 
   };
 }
 
+export interface ActiveSessionHeaderInfo {
+  sessionId: string;
+  title: string;
+  scope: InsightScope;
+  symbol: string;
+}
+
 interface AIInsightPanelProps {
   providers: ProviderProfile[];
   activeProvider: ProviderProfile | null;
   providerStatus: ProviderStatus;
   providerSwitching: boolean;
+  watchlist: WatchlistItem[];
   selectedItem: WatchlistItem | null;
-  selectedPrice?: number;
+  sessionTargetItem: WatchlistItem | null;
+  sessionTargetPrice?: number;
+  activeSession: ActiveSessionHeaderInfo | null;
   turns: ChatTurn[];
   pendingPermission: PendingPermission | null;
-  savedInsights: InsightRecord[];
+  sessions: InsightSessionSummary[];
   onQuickStockDiagnose: () => void;
   onQuickPortfolioReview: () => void;
   onQuickMarketBriefing: () => void;
   onQuickBehaviorReview: () => void;
   onQuickThesisReview?: () => void;
   onOpenQuantTools?: (tab: QuantToolTab) => void;
-  onApplyPriceLevels?: (levels: PriceLevel[]) => void;
+  onApplyPriceLevels?: (levels: PriceLevel[], targetItem: WatchlistItem) => void;
   onExecuteActionProposal?: (action: AIActionProposal) => Promise<void> | void;
   onSendReportDoc?: (doc: AttachedReportDoc, question: string) => void;
   activeAlertCount?: number;
   pendingBriefing?: 'morning' | 'close' | null;
   onTriggerScheduledBriefing?: (kind: 'morning' | 'close') => void;
   onDismissScheduledBriefing?: () => void;
-  onSendMessage: (text: string, includeSelectedContext: boolean) => void;
+  onSendMessage: (text: string, includeTargetContext: boolean) => void;
   onCancelPrompt: () => void;
   onNewSession: () => void;
   onSwitchProvider: (profile: ProviderProfile) => void;
   onOpenProviderSettings: () => void;
   onRespondPermission: (permissionId: string, optionId: string, cancelled: boolean) => void;
-  onLoadInsight: (record: InsightRecord) => void;
-  onDeleteInsight: (id: string) => void;
+  onSelectSession: (session: InsightSessionSummary) => void;
+  onDeleteSession: (sessionId: string) => void;
 }
 
 function formatShortTime(iso: string): string {
@@ -127,16 +139,22 @@ function formatShortTime(iso: string): string {
   return `${mm}-${dd} ${hh}:${mi}`;
 }
 
-function scopeBadgeLabel(rec: InsightRecord): string {
-  if (rec.symbol) return rec.symbol;
-  if (rec.scope === 'portfolio') return '组合';
-  if (rec.scope === 'market') return '盘面';
-  if (rec.scope === 'behavior') return '行为';
-  if (rec.scope === 'compare') return '对比';
-  if (rec.scope === 'screener') return '选股';
-  if (rec.scope === 'backtest') return '回测';
-  if (rec.scope === 'alert') return '异动';
-  return '对话';
+function scopeBadgeLabel(
+  scope: InsightScope,
+  symbol: string,
+  stockNameBySymbol: Map<string, string>
+): string {
+  if (symbol) {
+    return stockNameBySymbol.get(normalizeSymbolKey(symbol)) || symbol;
+  }
+  if (scope === 'portfolio') return '组合';
+  if (scope === 'market') return '盘面';
+  if (scope === 'behavior') return '行为';
+  if (scope === 'compare') return '对比';
+  if (scope === 'screener') return '选股';
+  if (scope === 'backtest') return '回测';
+  if (scope === 'alert') return '异动';
+  return '全局';
 }
 
 const ThoughtBlockView: React.FC<{ text: string }> = ({ text }) => {
@@ -246,11 +264,14 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
   activeProvider,
   providerStatus,
   providerSwitching,
+  watchlist,
   selectedItem,
-  selectedPrice,
+  sessionTargetItem,
+  sessionTargetPrice,
+  activeSession,
   turns,
   pendingPermission,
-  savedInsights,
+  sessions,
   onQuickStockDiagnose,
   onQuickPortfolioReview,
   onQuickMarketBriefing,
@@ -270,14 +291,14 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
   onSwitchProvider,
   onOpenProviderSettings,
   onRespondPermission,
-  onLoadInsight,
-  onDeleteInsight,
+  onSelectSession,
+  onDeleteSession,
 }) => {
   const mobile = isMobilePlatform();
   const [input, setInput] = useState('');
   const [includeContext, setIncludeContext] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
-  const [historyFilter, setHistoryFilter] = useState<'current' | 'all'>('current');
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'current' | 'global'>('all');
   const [menuOpen, setMenuOpen] = useState(false);
   const [attachedDoc, setAttachedDoc] = useState<AttachedReportDoc | null>(null);
   const [docError, setDocError] = useState('');
@@ -301,21 +322,48 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
     [providers, mobile, activeProvider?.id]
   );
 
-  const selectedKey = selectedItem ? normalizeSymbolKey(selectedItem.symbol) : '';
-
-  // Close popovers and reset filter when switching target stock
-  useEffect(() => {
-    setShowHistory(false);
-    setMenuOpen(false);
-    setHistoryFilter(selectedKey ? 'current' : 'all');
-  }, [selectedKey]);
-
-  const filteredInsights = useMemo(() => {
-    if (historyFilter === 'current' && selectedKey) {
-      return savedInsights.filter((rec) => normalizeSymbolKey(rec.symbol) === selectedKey);
+  const stockNameBySymbol = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of watchlist) {
+      map.set(normalizeSymbolKey(item.symbol), item.name);
     }
-    return savedInsights;
-  }, [savedInsights, historyFilter, selectedKey]);
+    return map;
+  }, [watchlist]);
+
+  const selectedKey = selectedItem ? normalizeSymbolKey(selectedItem.symbol) : '';
+  const isGlobalActiveSession = Boolean(activeSession && turns.length > 0 && !activeSession.symbol);
+
+  // Align context toggle cleanly when switching between stock-bound, global, and fresh sessions
+  useEffect(() => {
+    if (isGlobalActiveSession) {
+      setIncludeContext(false);
+    } else if (sessionTargetItem) {
+      setIncludeContext(true);
+    }
+  }, [activeSession?.sessionId, isGlobalActiveSession, sessionTargetItem?.symbol]);
+
+  useEffect(() => {
+    setMenuOpen(false);
+    if (!selectedKey && historyFilter === 'current') {
+      setHistoryFilter('all');
+    }
+  }, [selectedKey, historyFilter]);
+
+  const filteredSessions = useMemo(() => {
+    if (historyFilter === 'current' && selectedKey) {
+      return sessions.filter((s) => normalizeSymbolKey(s.symbol) === selectedKey);
+    }
+    if (historyFilter === 'global') {
+      return sessions.filter((s) => !s.symbol);
+    }
+    return sessions;
+  }, [sessions, historyFilter, selectedKey]);
+
+  const recentSessions = useMemo(() => sessions.slice(0, 3), [sessions]);
+  const roundCount = useMemo(
+    () => turns.filter((t) => t.role === 'user').length,
+    [turns]
+  );
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -342,6 +390,7 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
       setAttachedDoc(null);
       setDocError('');
       setInput('');
+      setShowHistory(false);
       if (textareaRef.current) {
         textareaRef.current.style.height = 'auto';
       }
@@ -350,6 +399,7 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
     if (!trimmed) return;
     onSendMessage(trimmed, includeContext);
     setInput('');
+    setShowHistory(false);
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
     }
@@ -376,14 +426,76 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
         ? 'is-error'
         : '';
 
+  const contextDisplayItem = sessionTargetItem;
+  const activeScopeBadge =
+    activeSession && turns.length > 0
+      ? scopeBadgeLabel(activeSession.scope, activeSession.symbol, stockNameBySymbol)
+      : '';
+
   return (
     <div className="mg-ai-panel">
-      {/* Main Scroll Area: History View or Stock-Bound Chat Timeline (no redundant topbar) */}
+      {/* Compact Session Bar: Clearly shows active thread, New Chat, and Session History */}
+      <div className="mg-ai-sessionbar">
+        <div className="mg-ai-session-info">
+          {showHistory ? (
+            <span className="mg-ai-session-title" style={{ fontWeight: 600 }}>
+              历史会话 ({sessions.length})
+            </span>
+          ) : turns.length > 0 && activeSession ? (
+            <>
+              <span className="mg-tag">{activeScopeBadge}</span>
+              <span className="mg-ai-session-title" title={activeSession.title}>
+                {activeSession.title}
+              </span>
+              {roundCount > 0 && (
+                <span className="mg-ai-session-rounds num">{roundCount}轮</span>
+              )}
+            </>
+          ) : (
+            <span className="mg-ai-session-title is-muted">
+              新对话{selectedItem ? ` · ${selectedItem.name}` : ''}
+            </span>
+          )}
+        </div>
+
+        <div className="mg-ai-session-actions">
+          <button
+            type="button"
+            className="mg-session-action-btn"
+            onClick={() => {
+              setShowHistory(false);
+              onNewSession();
+            }}
+            disabled={providerStatus.busy || (!showHistory && turns.length === 0)}
+            title="开启独立新对话"
+          >
+            <SquarePen size={12.5} />
+            <span>新对话</span>
+          </button>
+          <button
+            type="button"
+            className={`mg-session-action-btn ${showHistory ? 'is-active' : ''}`}
+            onClick={() => setShowHistory((v) => !v)}
+            title="切换历史会话"
+          >
+            <History size={12.5} />
+            <span>历史{sessions.length > 0 ? ` (${sessions.length})` : ''}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Main Scroll Area: Grouped Session History or Active Thread Timeline */}
       {showHistory ? (
         <div className="mg-ai-scroll">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <strong style={{ fontSize: 12.5 }}>历史分析 ({filteredInsights.length})</strong>
-            <div style={{ display: 'flex', gap: 4, minWidth: 0 }}>
+            <div style={{ display: 'flex', gap: 4, minWidth: 0, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={`mg-icon-btn mg-history-filter-btn ${historyFilter === 'all' ? 'is-active' : ''}`}
+                onClick={() => setHistoryFilter('all')}
+              >
+                全部 ({sessions.length})
+              </button>
               {selectedItem && (
                 <button
                   type="button"
@@ -396,61 +508,74 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
               )}
               <button
                 type="button"
-                className={`mg-icon-btn ${historyFilter === 'all' ? 'is-active' : ''}`}
-                onClick={() => setHistoryFilter('all')}
+                className={`mg-icon-btn mg-history-filter-btn ${historyFilter === 'global' ? 'is-active' : ''}`}
+                onClick={() => setHistoryFilter('global')}
               >
-                全部
+                全局
               </button>
             </div>
+            <button
+              type="button"
+              className="mg-icon-btn"
+              onClick={() => setShowHistory(false)}
+              title="返回对话"
+            >
+              <X size={13} />
+            </button>
           </div>
 
-          {filteredInsights.length === 0 ? (
+          {filteredSessions.length === 0 ? (
             <div className="mg-ai-empty">
-              <div className="mg-ai-empty-tip">暂无记录</div>
+              <div className="mg-ai-empty-tip">暂无历史会话</div>
             </div>
           ) : (
             <div className="mg-provider-list">
-              {filteredInsights.map((rec) => (
-                <div
-                  key={rec.id}
-                  className="mg-provider-card"
-                  onClick={() => {
-                    onLoadInsight(rec);
-                    setShowHistory(false);
-                  }}
-                >
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span className="mg-tag">{scopeBadgeLabel(rec)}</span>
-                      <span
-                        style={{
-                          fontSize: 12.5,
-                          fontWeight: 500,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {rec.title}
-                      </span>
-                    </div>
-                    <div className="num" style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 3 }}>
-                      {rec.agentName} · {formatShortTime(rec.createdAt)}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="mg-icon-btn"
-                    title="删除记录"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDeleteInsight(rec.id);
+              {filteredSessions.map((sess) => {
+                const isCurrent = activeSession?.sessionId === sess.sessionId && turns.length > 0;
+                return (
+                  <div
+                    key={sess.sessionId}
+                    className={`mg-provider-card ${isCurrent ? 'is-active-session' : ''}`}
+                    onClick={() => {
+                      onSelectSession(sess);
+                      setShowHistory(false);
                     }}
                   >
-                    <Trash2 size={13} />
-                  </button>
-                </div>
-              ))}
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span className="mg-tag">
+                          {scopeBadgeLabel(sess.scope, sess.symbol, stockNameBySymbol)}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: 12.5,
+                            fontWeight: 500,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {sess.title}
+                        </span>
+                      </div>
+                      <div className="num" style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 3 }}>
+                        {sess.turnCount} 轮 · {sess.agentName} · {formatShortTime(sess.updatedAt)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="mg-icon-btn"
+                      title="删除整段会话"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteSession(sess.sessionId);
+                      }}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
@@ -472,7 +597,7 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
                     className="mg-pill-btn is-primary"
                     disabled={providerStatus.busy}
                     onClick={onQuickStockDiagnose}
-                    title={`深度诊断 ${selectedItem.name}`}
+                    title={`在新会话中深度诊断 ${selectedItem.name}`}
                   >
                     <Sparkles size={12} style={{ flexShrink: 0 }} />
                     <span className="mg-pill-btn-label">深度诊断 {selectedItem.name}</span>
@@ -589,6 +714,42 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
                 </div>
               )}
 
+              {recentSessions.length > 0 && (
+                <div className="mg-recent-sessions">
+                  <div className="mg-recent-sessions-head">
+                    <span>最近会话</span>
+                    {sessions.length > 3 && (
+                      <button
+                        type="button"
+                        className="mg-recent-sessions-more"
+                        onClick={() => setShowHistory(true)}
+                      >
+                        查看全部
+                      </button>
+                    )}
+                  </div>
+                  <div className="mg-recent-sessions-list">
+                    {recentSessions.map((sess) => (
+                      <button
+                        key={sess.sessionId}
+                        type="button"
+                        className="mg-recent-session-item"
+                        onClick={() => onSelectSession(sess)}
+                      >
+                        <MessageSquare size={12} style={{ flexShrink: 0, opacity: 0.65 }} />
+                        <span className="mg-tag">
+                          {scopeBadgeLabel(sess.scope, sess.symbol, stockNameBySymbol)}
+                        </span>
+                        <span className="mg-recent-session-title">{sess.title}</span>
+                        <span className="mg-recent-session-meta num">
+                          {sess.turnCount}轮 · {formatShortTime(sess.updatedAt)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {providerStatus.lastError && (
                 <div
                   style={{
@@ -617,9 +778,10 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
                         .map((b) => b.text)
                         .join('\n')
                     : turn.content || '';
+                const levelTarget = sessionTargetItem;
                 const detectedLevels =
-                  turn.role === 'assistant' && !turn.streaming && selectedItem && onApplyPriceLevels
-                    ? extractPriceLevelsFromMarkdown(fullText, selectedPrice)
+                  turn.role === 'assistant' && !turn.streaming && levelTarget && onApplyPriceLevels
+                    ? extractPriceLevelsFromMarkdown(fullText, sessionTargetPrice)
                     : [];
                 const detectedActions =
                   turn.role === 'assistant' && !turn.streaming && onExecuteActionProposal
@@ -723,7 +885,7 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
                           </div>
                         )}
 
-                        {detectedLevels.length > 0 && onApplyPriceLevels && selectedItem && (
+                        {detectedLevels.length > 0 && onApplyPriceLevels && levelTarget && (
                           <div
                             className="mg-provider-editor"
                             style={{ marginTop: 8, padding: '8px 10px', gap: 8 }}
@@ -731,12 +893,12 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 600 }}>
                                 <LineChart size={13} style={{ color: 'var(--accent)' }} />
-                                识别到 {detectedLevels.length} 个关键价位（{selectedItem.name}）
+                                识别到 {detectedLevels.length} 个关键价位（{levelTarget.name}）
                               </span>
                               <button
                                 type="button"
                                 className="btn btn-sm btn-primary"
-                                onClick={() => onApplyPriceLevels(detectedLevels)}
+                                onClick={() => onApplyPriceLevels(detectedLevels, levelTarget)}
                               >
                                 画到 K 线图
                               </button>
@@ -805,7 +967,7 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
         </div>
       )}
 
-      {/* Unified Floating Rounded Composer with Integrated Provider Switcher, New Chat & History */}
+      {/* Unified Floating Rounded Composer */}
       <div className="mg-composer-wrap">
         {attachedDoc && (
           <div
@@ -826,7 +988,7 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
               <FileText size={12.5} style={{ color: 'var(--accent)', flexShrink: 0 }} />
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {attachedDoc.name} ({Math.max(1, Math.round(attachedDoc.text.length / 1000))}k 字
-                {attachedDoc.truncated ? '·已截断' : ''})
+                {attachedDoc.truncated ? '·已截断' : ''}) · 将自动开新会话
               </span>
             </span>
             <button
@@ -858,10 +1020,12 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
             rows={2}
             placeholder={
               attachedDoc
-                ? `针对《${attachedDoc.name}》提问，或直接回车一键速读...`
-                : selectedItem
-                  ? `问问 ${selectedItem.name}，或说“帮我记一笔 / 设提醒”...`
-                  : '输入投研问题，或上传财报/研报文档...'
+                ? `针对《${attachedDoc.name}》提问，或直接回车开启新会话速读...`
+                : turns.length > 0
+                  ? '继续追问当前分析，或点上方「新对话」开启新主题...'
+                  : selectedItem
+                    ? `问问 ${selectedItem.name}，或说“帮我记一笔 / 设提醒”...`
+                    : '输入投研问题，或上传财报/研报文档...'
             }
             value={input}
             onChange={(e) => {
@@ -998,20 +1162,20 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
                       ))}
               </div>
 
-              {selectedItem && (
+              {contextDisplayItem && !isGlobalActiveSession && (
                 <button
                   type="button"
                   className={`mg-context-pill ${includeContext ? 'is-active' : ''}`}
                   onClick={() => setIncludeContext((v) => !v)}
                   title={
                     includeContext
-                      ? `已引用 ${selectedItem.name}，点击取消附带实时行情与持仓摘要`
-                      : `点击在提问时自动附带 ${selectedItem.name} 的实时行情与持仓摘要`
+                      ? `已引用 ${contextDisplayItem.name}，点击取消附带实时行情与持仓摘要`
+                      : `点击在提问时自动附带 ${contextDisplayItem.name} 的实时行情与持仓摘要`
                   }
                 >
                   <Paperclip size={11} className="mg-context-pill-icon" />
                   <span className="mg-context-pill-label">
-                    {includeContext ? selectedItem.name : '未引用'}
+                    {includeContext ? contextDisplayItem.name : '未引用'}
                   </span>
                 </button>
               )}
@@ -1040,23 +1204,6 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
                   {activeAlertCount > 0 ? <Bell size={13.5} /> : <SlidersHorizontal size={13.5} />}
                 </button>
               )}
-              <button
-                type="button"
-                className="mg-composer-tool-btn"
-                onClick={onNewSession}
-                disabled={providerStatus.busy}
-                title="新对话"
-              >
-                <SquarePen size={13.5} />
-              </button>
-              <button
-                type="button"
-                className={`mg-composer-tool-btn ${showHistory ? 'is-active' : ''}`}
-                onClick={() => setShowHistory((v) => !v)}
-                title="历史对话"
-              >
-                <History size={13.5} />
-              </button>
 
               {providerStatus.busy ? (
                 <button

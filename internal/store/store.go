@@ -631,7 +631,7 @@ func (s *PortfolioService) SaveSettings(settings model.AppSettings) (model.AppSt
 	return s.state, s.saveLocked()
 }
 
-// SaveInsight saves an AI insight record (most recent first, capped at 100 entries).
+// SaveInsight saves an AI insight record (most recent first, capped at 200 entries).
 func (s *PortfolioService) SaveInsight(record model.InsightRecord) (model.AppState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -650,8 +650,8 @@ func (s *PortfolioService) SaveInsight(record model.InsightRecord) (model.AppSta
 			updated = append(updated, existing)
 		}
 	}
-	if len(updated) > 100 {
-		updated = updated[:100]
+	if len(updated) > 200 {
+		updated = updated[:200]
 	}
 	s.state.Insights = updated
 	return s.state, s.saveLocked()
@@ -667,6 +667,27 @@ func (s *PortfolioService) DeleteInsight(id string) (model.AppState, error) {
 		if r.ID != id {
 			filtered = append(filtered, r)
 		}
+	}
+	s.state.Insights = filtered
+	return s.state, s.saveLocked()
+}
+
+// DeleteInsightSession deletes all saved AI insight records belonging to a session
+// (matching either SessionID or record ID for legacy single-turn records).
+func (s *PortfolioService) DeleteInsightSession(sessionID string) (model.AppState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	target := strings.TrimSpace(sessionID)
+	if target == "" {
+		return s.state, nil
+	}
+	filtered := make([]model.InsightRecord, 0, len(s.state.Insights))
+	for _, r := range s.state.Insights {
+		if r.SessionID == target || (r.SessionID == "" && r.ID == target) {
+			continue
+		}
+		filtered = append(filtered, r)
 	}
 	s.state.Insights = filtered
 	return s.state, s.saveLocked()

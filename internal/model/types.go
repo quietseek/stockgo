@@ -304,6 +304,12 @@ type ProviderModel struct {
 	OwnedBy     string `json:"ownedBy,omitempty"`
 }
 
+// ChatMessage represents a single prior conversation turn passed when resuming a session.
+type ChatMessage struct {
+	Role    string `json:"role"` // "user" | "assistant"
+	Content string `json:"content"`
+}
+
 // ProviderStatus describes the live state of the active Provider (local ACP or cloud HTTP API).
 type ProviderStatus struct {
 	ProviderID   string       `json:"providerId"`

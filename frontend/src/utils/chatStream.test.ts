@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   appendStreamChunk,
+  buildHistoryMessagesFromTurns,
   extractTurnMarkdown,
+  groupInsightsIntoSessions,
   insightRecordsToTurns,
   selectLastSessionRecords,
   upsertToolBlock,
@@ -90,6 +92,100 @@ describe('chatStream chronological timeline', () => {
       'assistant:r2',
       'user:r3',
       'assistant:r3',
+    ]);
+  });
+
+  it('groups insight records into distinct sessions preserving original topic and latest timestamp', () => {
+    const records: InsightRecord[] = [
+      {
+        id: 'r4',
+        sessionId: 'sess-stock',
+        title: '跌破支撑怎么应对？',
+        scope: 'stock',
+        symbol: 'sh600519',
+        prompt: '跌破 1450 怎么办',
+        response: '减仓观察',
+        agentName: 'Claude',
+        createdAt: '2026-12-03T10:05:00Z',
+      },
+      {
+        id: 'r3',
+        sessionId: 'sess-global',
+        title: '持仓组合复盘',
+        scope: 'portfolio',
+        symbol: '',
+        prompt: '复盘组合',
+        response: '仓位较集中',
+        agentName: 'Codex',
+        createdAt: '2026-12-03T10:02:00Z',
+      },
+      {
+        id: 'r2',
+        sessionId: 'sess-stock',
+        title: '诊断 贵州茅台',
+        scope: 'stock',
+        symbol: 'sh600519',
+        prompt: '诊断贵州茅台',
+        response: '关键支撑 1450',
+        agentName: 'Codex',
+        createdAt: '2026-12-03T10:00:00Z',
+      },
+      {
+        id: 'r1',
+        title: '旧版无 sessionId 记录',
+        scope: 'market',
+        symbol: '',
+        prompt: '盘面',
+        response: '震荡',
+        agentName: 'Codex',
+        createdAt: '2026-12-02T09:00:00Z',
+      },
+    ];
+
+    const sessions = groupInsightsIntoSessions(records);
+    expect(sessions.map((s) => s.sessionId)).toEqual(['sess-stock', 'sess-global', 'r1']);
+    expect(sessions[0]).toMatchObject({
+      sessionId: 'sess-stock',
+      title: '诊断 贵州茅台',
+      scope: 'stock',
+      symbol: 'sh600519',
+      turnCount: 2,
+      agentName: 'Claude',
+      updatedAt: '2026-12-03T10:05:00Z',
+    });
+    expect(sessions[1]).toMatchObject({
+      sessionId: 'sess-global',
+      title: '持仓组合复盘',
+      scope: 'portfolio',
+      symbol: '',
+      turnCount: 1,
+    });
+  });
+
+  it('builds compact history messages excluding streaming and errored turns', () => {
+    const turns: ChatTurn[] = [
+      { id: 'u1', role: 'user', content: '诊断茅台', createdAt: '2026-12-03T10:00:00Z' },
+      {
+        id: 'a1',
+        role: 'assistant',
+        content: '',
+        blocks: [
+          { id: 'b1', kind: 'thought', text: '思考中' },
+          { id: 'b2', kind: 'text', text: '支撑位 1450' },
+        ],
+        streaming: false,
+        createdAt: '2026-12-03T10:00:05Z',
+      },
+      { id: 'u2', role: 'user', content: '出错的一轮', createdAt: '2026-12-03T10:01:00Z' },
+      { id: 'a2', role: 'assistant', content: '半截', error: '网络超时', streaming: false, createdAt: '2026-12-03T10:01:02Z' },
+      { id: 'a3', role: 'assistant', content: '正在生成', streaming: true, createdAt: '2026-12-03T10:02:00Z' },
+    ];
+
+    const msgs = buildHistoryMessagesFromTurns(turns);
+    expect(msgs).toEqual([
+      { role: 'user', content: '诊断茅台' },
+      { role: 'assistant', content: '支撑位 1450' },
+      { role: 'user', content: '出错的一轮' },
     ]);
   });
 });
