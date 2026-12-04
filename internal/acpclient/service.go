@@ -103,6 +103,86 @@ func ensureWorkspaceScaffold(dir string) error {
 	return nil
 }
 
+const investorProfileStartMarker = "<!-- stockgo:investor-profile:start -->"
+const investorProfileEndMarker = "<!-- stockgo:investor-profile:end -->"
+
+// SyncInvestorProfileToWorkspace updates the managed Investor Profile section inside
+// the ACP workspace AGENTS.md without clobbering user customizations outside the markers.
+func SyncInvestorProfileToWorkspace(workDir string, profile *model.InvestorProfile) {
+	dir := strings.TrimSpace(workDir)
+	if dir == "" {
+		dir = DefaultWorkspaceDir()
+	}
+	if dir == "" {
+		return
+	}
+	if err := ensureWorkspaceScaffold(dir); err != nil {
+		return
+	}
+	agentsMD := filepath.Join(dir, "AGENTS.md")
+	raw, err := os.ReadFile(agentsMD)
+	if err != nil {
+		return
+	}
+	existing := string(raw)
+	if start := strings.Index(existing, investorProfileStartMarker); start >= 0 {
+		if end := strings.Index(existing[start:], investorProfileEndMarker); end >= 0 {
+			endIdx := start + end + len(investorProfileEndMarker)
+			existing = strings.TrimRight(existing[:start], "\r\n") + strings.TrimLeft(existing[endIdx:], "\r\n")
+		}
+	}
+
+	section := buildInvestorProfileMarkdown(profile)
+	var next string
+	if section == "" {
+		next = strings.TrimRight(existing, "\r\n") + "\n"
+	} else {
+		next = strings.TrimRight(existing, "\r\n") + "\n\n" +
+			investorProfileStartMarker + "\n" +
+			section + "\n" +
+			investorProfileEndMarker + "\n"
+	}
+	_ = os.WriteFile(agentsMD, []byte(next), 0o644)
+}
+
+func buildInvestorProfileMarkdown(p *model.InvestorProfile) string {
+	if p == nil {
+		return ""
+	}
+	styleMap := map[string]string{
+		"value":    "价值红利 / 低估长持",
+		"growth":   "成长趋势 / 景气赛道",
+		"swing":    "波段交易 / 量价择时",
+		"dca":      "指数 / ETF 定期定投",
+		"balanced": "核心-卫星均衡配置",
+	}
+	riskMap := map[string]string{
+		"conservative": "保守型（严控回撤优先）",
+		"moderate":     "稳健型（收益与回撤平衡）",
+		"aggressive":   "进取型（可承受较高波动）",
+	}
+	var lines []string
+	if lbl, ok := styleMap[p.Style]; ok {
+		lines = append(lines, "- 投资风格: "+lbl)
+	}
+	if lbl, ok := riskMap[p.RiskTolerance]; ok {
+		lines = append(lines, "- 风险偏好: "+lbl)
+	}
+	if p.MaxSingleWeightPct > 0 {
+		lines = append(lines, fmt.Sprintf("- 单票仓位红线: %.0f%%", p.MaxSingleWeightPct))
+	}
+	if strings.TrimSpace(p.StopLossRule) != "" {
+		lines = append(lines, "- 止损与风控纪律: "+strings.TrimSpace(p.StopLossRule))
+	}
+	if strings.TrimSpace(p.CustomPrompt) != "" {
+		lines = append(lines, "- 补充偏好: "+strings.TrimSpace(p.CustomPrompt))
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "## 个人投资风格画像（由 StockGo 自动同步）\n" + strings.Join(lines, "\n")
+}
+
 // BindApp attaches the Wails3 application instance for emitting real-time events.
 func (s *ACPService) BindApp(app *application.App) {
 	s.mu.Lock()

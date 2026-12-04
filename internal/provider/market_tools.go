@@ -97,6 +97,74 @@ func MarketToolDefs() []ToolDefinition {
 				"properties": map[string]any{},
 			},
 		},
+		{
+			Name:        "get_stock_news",
+			Description: "获取个股最新公告或 7×24 财经市场快讯。传入 A 股 symbol 时返回该股近期公告；不传 symbol 时返回最新 7×24 市场快讯。",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"symbol": map[string]any{
+						"type":        "string",
+						"description": "可选。标准标的 symbol（如 sh600519、sz300750）；留空则获取最新 7×24 市场快讯。",
+					},
+					"limit": map[string]any{
+						"type":        "integer",
+						"description": "返回条数，默认 8，最大 15。",
+					},
+				},
+			},
+		},
+		{
+			Name:        "get_financial_summary",
+			Description: "获取股票最近 4 期核心财务指标摘要（营业收入及同比、归母净利润及同比、ROE、毛利率、资产负债率、每股收益），支持 A股、港股、美股。",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"symbol": map[string]any{
+						"type":        "string",
+						"description": "标准标的 symbol，例如 sh600519、sz300750、hk00700、usAAPL",
+					},
+				},
+				"required": []string{"symbol"},
+			},
+		},
+		{
+			Name:        "get_sector_rank",
+			Description: "获取 A 股行业板块或概念板块实时涨跌幅与主力资金净流入排行，用于把握市场主线与板块强弱。",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"kind": map[string]any{
+						"type":        "string",
+						"enum":        []string{"industry", "concept"},
+						"description": "板块类型：industry(行业板块) 或 concept(概念板块)，默认 industry",
+					},
+					"order": map[string]any{
+						"type":        "string",
+						"enum":        []string{"top", "bottom"},
+						"description": "排序方向：top(领涨排行) 或 bottom(领跌排行)，默认 top",
+					},
+					"limit": map[string]any{
+						"type":        "integer",
+						"description": "返回数量，默认 10，最大 20",
+					},
+				},
+			},
+		},
+		{
+			Name:        "get_fund_holdings",
+			Description: "获取公募基金或场内 ETF 最新披露的前十大重仓股及持仓占比，用于底层资产穿透分析。",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"symbol": map[string]any{
+						"type":        "string",
+						"description": "6 位基金或 ETF 代码，例如 005827、jj110011、sh510300",
+					},
+				},
+				"required": []string{"symbol"},
+			},
+		},
 	}
 }
 
@@ -137,6 +205,27 @@ func ExecuteMarketTool(ctx context.Context, name string, argsJSON string) (strin
 		return execGetFundFlow(ctx, strings.TrimSpace(sym))
 	case "get_market_indices":
 		return execGetQuotes(ctx, []string{"sh000001", "sz399001", "sz399006", "hkHSI", "usIXIC", "usINX"})
+	case "get_stock_news":
+		sym, _ := args["symbol"].(string)
+		limit := 8
+		if v, ok := args["limit"].(float64); ok && v > 0 {
+			limit = int(v)
+		}
+		return execGetStockNews(ctx, strings.TrimSpace(sym), limit)
+	case "get_financial_summary":
+		sym, _ := args["symbol"].(string)
+		return execGetFinancialSummary(ctx, strings.TrimSpace(sym))
+	case "get_sector_rank":
+		kind, _ := args["kind"].(string)
+		order, _ := args["order"].(string)
+		limit := 10
+		if v, ok := args["limit"].(float64); ok && v > 0 {
+			limit = int(v)
+		}
+		return execGetSectorRank(ctx, strings.TrimSpace(kind), strings.TrimSpace(order), limit)
+	case "get_fund_holdings":
+		sym, _ := args["symbol"].(string)
+		return execGetFundHoldings(ctx, strings.TrimSpace(sym))
 	default:
 		return "", fmt.Errorf("未知行情工具: %s", name)
 	}
@@ -169,6 +258,29 @@ func marketToolDisplayTitle(name string, argsJSON string) string {
 		return fmt.Sprintf("查询资金流向: %s", sym)
 	case "get_market_indices":
 		return "查询核心大盘指数"
+	case "get_stock_news":
+		if sym, _ := args["symbol"].(string); strings.TrimSpace(sym) != "" {
+			return fmt.Sprintf("查询公告与资讯: %s", strings.TrimSpace(sym))
+		}
+		return "查询 7×24 市场快讯"
+	case "get_financial_summary":
+		sym, _ := args["symbol"].(string)
+		return fmt.Sprintf("查询财务摘要: %s", strings.TrimSpace(sym))
+	case "get_sector_rank":
+		kind, _ := args["kind"].(string)
+		order, _ := args["order"].(string)
+		kLabel := "行业板块"
+		if strings.EqualFold(kind, "concept") {
+			kLabel = "概念板块"
+		}
+		oLabel := "领涨"
+		if strings.EqualFold(order, "bottom") {
+			oLabel = "领跌"
+		}
+		return fmt.Sprintf("查询%s%s排行", kLabel, oLabel)
+	case "get_fund_holdings":
+		sym, _ := args["symbol"].(string)
+		return fmt.Sprintf("查询基金重仓: %s", strings.TrimSpace(sym))
 	default:
 		return name
 	}
@@ -588,6 +700,442 @@ func execGetFundFlow(ctx context.Context, symbol string) (string, error) {
 		"name":   payload.Data.Name,
 		"unit":   "元",
 		"days":   rows,
+	})
+	return string(b), nil
+}
+
+// ---------- New Phase 1 Read-Only Research Tools ----------
+
+func extractCNCode6(sym string) (string, bool) {
+	s := strings.TrimSpace(sym)
+	lower := strings.ToLower(s)
+	switch {
+	case strings.HasPrefix(lower, "sh"), strings.HasPrefix(lower, "sz"), strings.HasPrefix(lower, "bj"):
+		code := s[2:]
+		if len(code) == 6 && isDigitsOnly(code) {
+			return code, true
+		}
+	default:
+		if len(s) == 6 && isDigitsOnly(s) {
+			return s, true
+		}
+	}
+	return "", false
+}
+
+func extractFundCode6(sym string) (string, bool) {
+	s := strings.TrimSpace(sym)
+	lower := strings.ToLower(s)
+	for _, prefix := range []string{"jj", "sh", "sz", "bj", "of"} {
+		if strings.HasPrefix(lower, prefix) {
+			s = s[len(prefix):]
+			break
+		}
+	}
+	if len(s) == 6 && isDigitsOnly(s) {
+		return s, true
+	}
+	return "", false
+}
+
+// symbolToEastmoneySecuCode returns (secuCode, marketKind) e.g. ("600519.SH", "CN"), ("00700.HK", "HK"), ("AAPL", "US").
+func symbolToEastmoneySecuCode(sym string) (string, string, error) {
+	s := strings.TrimSpace(sym)
+	lower := strings.ToLower(s)
+	switch {
+	case strings.HasPrefix(lower, "sh"):
+		return s[2:] + ".SH", "CN", nil
+	case strings.HasPrefix(lower, "sz"):
+		return s[2:] + ".SZ", "CN", nil
+	case strings.HasPrefix(lower, "bj"):
+		return s[2:] + ".BJ", "CN", nil
+	case strings.HasPrefix(lower, "hk"):
+		code := strings.ToUpper(s[2:])
+		for len(code) < 5 && isDigitsOnly(code) {
+			code = "0" + code
+		}
+		return code + ".HK", "HK", nil
+	case strings.HasPrefix(lower, "us"):
+		return strings.ToUpper(s[2:]), "US", nil
+	default:
+		if len(s) == 6 && isDigitsOnly(s) {
+			if strings.HasPrefix(s, "6") || strings.HasPrefix(s, "5") {
+				return s + ".SH", "CN", nil
+			}
+			if strings.HasPrefix(s, "8") || strings.HasPrefix(s, "4") || strings.HasPrefix(s, "92") {
+				return s + ".BJ", "CN", nil
+			}
+			return s + ".SZ", "CN", nil
+		}
+		return "", "", fmt.Errorf("无法识别的标的代码: %s", sym)
+	}
+}
+
+type newsItemOut struct {
+	Time     string `json:"time"`
+	Title    string `json:"title"`
+	Category string `json:"category,omitempty"`
+	Summary  string `json:"summary,omitempty"`
+}
+
+func execGetStockNews(ctx context.Context, symbol string, limit int) (string, error) {
+	if limit <= 0 {
+		limit = 8
+	}
+	if limit > 15 {
+		limit = 15
+	}
+	if code6, ok := extractCNCode6(symbol); ok {
+		endpoint := fmt.Sprintf(
+			"https://np-anotice-stock.eastmoney.com/api/security/ann?page_size=%d&page_index=1&ann_type=A&stock_list=%s",
+			limit, url.QueryEscape(code6),
+		)
+		body, err := httpGetBytes(ctx, endpoint, map[string]string{
+			"Referer": "https://data.eastmoney.com/",
+		})
+		if err == nil {
+			if out, perr := parseStockAnnouncementsJSON(symbol, body); perr == nil {
+				return out, nil
+			}
+		}
+	}
+	// Fallback or empty symbol: 7x24 market fast news.
+	endpoint := fmt.Sprintf(
+		"https://np-listapi.eastmoney.com/comm/web/getFastNewsList?client=web&biz=web_724&fastColumn=102&sortEnd=&pageSize=%d&req_trace=1",
+		limit,
+	)
+	body, err := httpGetBytes(ctx, endpoint, map[string]string{
+		"Referer": "https://kuaixun.eastmoney.com/",
+	})
+	if err != nil {
+		return "", err
+	}
+	return parseFastNewsJSON(symbol, body)
+}
+
+func parseStockAnnouncementsJSON(symbol string, body []byte) (string, error) {
+	var payload struct {
+		Data struct {
+			List []struct {
+				Title      string `json:"title"`
+				NoticeDate string `json:"notice_date"`
+				Columns    []struct {
+					ColumnName string `json:"column_name"`
+				} `json:"columns"`
+			} `json:"list"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return "", err
+	}
+	items := make([]newsItemOut, 0, len(payload.Data.List))
+	for _, row := range payload.Data.List {
+		cat := ""
+		if len(row.Columns) > 0 {
+			cat = row.Columns[0].ColumnName
+		}
+		dateStr := row.NoticeDate
+		if len(dateStr) >= 10 {
+			dateStr = dateStr[:10]
+		}
+		items = append(items, newsItemOut{
+			Time:     dateStr,
+			Title:    strings.TrimSpace(row.Title),
+			Category: cat,
+		})
+	}
+	b, _ := json.Marshal(map[string]any{
+		"source": "stock_announcements",
+		"symbol": symbol,
+		"items":  items,
+	})
+	return string(b), nil
+}
+
+func parseFastNewsJSON(symbol string, body []byte) (string, error) {
+	var payload struct {
+		Data struct {
+			FastNewsList []struct {
+				Title    string `json:"title"`
+				Digest   string `json:"digest"`
+				ShowTime string `json:"showTime"`
+			} `json:"fastNewsList"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return "", err
+	}
+	items := make([]newsItemOut, 0, len(payload.Data.FastNewsList))
+	for _, row := range payload.Data.FastNewsList {
+		summary := strings.TrimSpace(row.Digest)
+		if runes := []rune(summary); len(runes) > 120 {
+			summary = string(runes[:120]) + "…"
+		}
+		items = append(items, newsItemOut{
+			Time:    row.ShowTime,
+			Title:   strings.TrimSpace(row.Title),
+			Summary: summary,
+		})
+	}
+	b, _ := json.Marshal(map[string]any{
+		"source": "market_7x24_fastnews",
+		"symbol": symbol,
+		"items":  items,
+	})
+	return string(b), nil
+}
+
+type financialPeriodOut struct {
+	Period          string  `json:"period"`
+	Revenue         float64 `json:"revenue,omitempty"`
+	RevenueYoYPct   float64 `json:"revenueYoYPct,omitempty"`
+	NetProfit       float64 `json:"netProfit,omitempty"`
+	NetProfitYoYPct float64 `json:"netProfitYoYPct,omitempty"`
+	ROEPct          float64 `json:"roePct,omitempty"`
+	GrossMarginPct  float64 `json:"grossMarginPct,omitempty"`
+	DebtRatioPct    float64 `json:"debtRatioPct,omitempty"`
+	EPS             float64 `json:"eps,omitempty"`
+}
+
+func execGetFinancialSummary(ctx context.Context, symbol string) (string, error) {
+	secuCode, mkt, err := symbolToEastmoneySecuCode(symbol)
+	if err != nil {
+		return "", err
+	}
+	var endpoint string
+	switch mkt {
+	case "CN":
+		filter := fmt.Sprintf(`(SECUCODE="%s")`, secuCode)
+		endpoint = "https://datacenter.eastmoney.com/securities/api/data/v1/get?reportName=RPT_F10_FINANCE_MAINFINADATA" +
+			"&columns=SECURITY_CODE,SECURITY_NAME_ABBR,REPORT_DATE_NAME,TOTALOPERATEREVE,TOTALOPERATEREVETZ,PARENTNETPROFIT,PARENTNETPROFITTZ,ROEJQ,XSMLL,ZCFZL,EPSJB" +
+			"&filter=" + url.QueryEscape(filter) + "&pageNumber=1&pageSize=4&sortTypes=-1&sortColumns=REPORT_DATE"
+	case "HK":
+		filter := fmt.Sprintf(`(SECUCODE="%s")`, secuCode)
+		endpoint = "https://datacenter.eastmoney.com/securities/api/data/v1/get?reportName=RPT_HKF10_FN_MAININDICATOR" +
+			"&columns=SECURITY_CODE,SECURITY_NAME_ABBR,REPORT_DATE,OPERATE_INCOME,OPERATE_INCOME_YOY,HOLDER_PROFIT,HOLDER_PROFIT_YOY,ROE_AVG,GROSS_PROFIT_RATIO,DEBT_ASSET_RATIO,BASIC_EPS" +
+			"&filter=" + url.QueryEscape(filter) + "&pageNumber=1&pageSize=4&sortTypes=-1&sortColumns=REPORT_DATE"
+	case "US":
+		filter := fmt.Sprintf(`(SECURITY_CODE="%s")`, secuCode)
+		endpoint = "https://datacenter.eastmoney.com/securities/api/data/v1/get?reportName=RPT_USF10_FN_GMAININDICATOR" +
+			"&columns=SECURITY_CODE,SECURITY_NAME_ABBR,REPORT_DATE,OPERATE_INCOME,OPERATE_INCOME_YOY,PARENT_HOLDER_NETPROFIT,PARENT_HOLDER_NETPROFIT_YOY,ROE_AVG,GROSS_PROFIT_RATIO,DEBT_ASSET_RATIO,BASIC_EPS" +
+			"&filter=" + url.QueryEscape(filter) + "&pageNumber=1&pageSize=4&sortTypes=-1&sortColumns=REPORT_DATE"
+	default:
+		return "", fmt.Errorf("暂不支持该市场的财务摘要查询: %s", symbol)
+	}
+
+	body, err := httpGetBytes(ctx, endpoint, map[string]string{
+		"Referer": "https://emweb.securities.eastmoney.com/",
+	})
+	if err != nil {
+		return "", err
+	}
+	return parseFinancialSummaryJSON(symbol, mkt, body)
+}
+
+func parseFinancialSummaryJSON(symbol, market string, body []byte) (string, error) {
+	var payload struct {
+		Result struct {
+			Data []map[string]any `json:"data"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return "", err
+	}
+	name := ""
+	periods := make([]financialPeriodOut, 0, len(payload.Result.Data))
+	for _, row := range payload.Result.Data {
+		if name == "" {
+			if s, ok := row["SECURITY_NAME_ABBR"].(string); ok {
+				name = s
+			}
+		}
+		switch market {
+		case "CN":
+			period, _ := row["REPORT_DATE_NAME"].(string)
+			periods = append(periods, financialPeriodOut{
+				Period:          period,
+				Revenue:         round2(toFloat(row["TOTALOPERATEREVE"])),
+				RevenueYoYPct:   round2(toFloat(row["TOTALOPERATEREVETZ"])),
+				NetProfit:       round2(toFloat(row["PARENTNETPROFIT"])),
+				NetProfitYoYPct: round2(toFloat(row["PARENTNETPROFITTZ"])),
+				ROEPct:          round2(toFloat(row["ROEJQ"])),
+				GrossMarginPct:  round2(toFloat(row["XSMLL"])),
+				DebtRatioPct:    round2(toFloat(row["ZCFZL"])),
+				EPS:             round2(toFloat(row["EPSJB"])),
+			})
+		case "HK":
+			period, _ := row["REPORT_DATE"].(string)
+			if len(period) >= 10 {
+				period = period[:10]
+			}
+			periods = append(periods, financialPeriodOut{
+				Period:          period,
+				Revenue:         round2(toFloat(row["OPERATE_INCOME"])),
+				RevenueYoYPct:   round2(toFloat(row["OPERATE_INCOME_YOY"])),
+				NetProfit:       round2(toFloat(row["HOLDER_PROFIT"])),
+				NetProfitYoYPct: round2(toFloat(row["HOLDER_PROFIT_YOY"])),
+				ROEPct:          round2(toFloat(row["ROE_AVG"])),
+				GrossMarginPct:  round2(toFloat(row["GROSS_PROFIT_RATIO"])),
+				DebtRatioPct:    round2(toFloat(row["DEBT_ASSET_RATIO"])),
+				EPS:             round2(toFloat(row["BASIC_EPS"])),
+			})
+		default: // US
+			period, _ := row["REPORT_DATE"].(string)
+			if len(period) >= 10 {
+				period = period[:10]
+			}
+			periods = append(periods, financialPeriodOut{
+				Period:          period,
+				Revenue:         round2(toFloat(row["OPERATE_INCOME"])),
+				RevenueYoYPct:   round2(toFloat(row["OPERATE_INCOME_YOY"])),
+				NetProfit:       round2(toFloat(row["PARENT_HOLDER_NETPROFIT"])),
+				NetProfitYoYPct: round2(toFloat(row["PARENT_HOLDER_NETPROFIT_YOY"])),
+				ROEPct:          round2(toFloat(row["ROE_AVG"])),
+				GrossMarginPct:  round2(toFloat(row["GROSS_PROFIT_RATIO"])),
+				DebtRatioPct:    round2(toFloat(row["DEBT_ASSET_RATIO"])),
+				EPS:             round2(toFloat(row["BASIC_EPS"])),
+			})
+		}
+	}
+	b, _ := json.Marshal(map[string]any{
+		"symbol":  symbol,
+		"name":    name,
+		"market":  market,
+		"unit":    "原币种元（同比与比率为%）",
+		"periods": periods,
+	})
+	return string(b), nil
+}
+
+type sectorRankOut struct {
+	Code               string  `json:"code"`
+	Name               string  `json:"name"`
+	ChangePercent      float64 `json:"changePercent"`
+	MainNetInflow      float64 `json:"mainNetInflow"`
+	MainNetRatioPct    float64 `json:"mainNetRatioPct"`
+	LeadStock          string  `json:"leadStock,omitempty"`
+	LeadStockChangePct float64 `json:"leadStockChangePct,omitempty"`
+}
+
+func execGetSectorRank(ctx context.Context, kind, order string, limit int) (string, error) {
+	if limit <= 0 {
+		limit = 10
+	}
+	if limit > 20 {
+		limit = 20
+	}
+	fs := "m:90+t:2+f:!50"
+	kindNorm := "industry"
+	if strings.EqualFold(kind, "concept") {
+		fs = "m:90+t:3+f:!50"
+		kindNorm = "concept"
+	}
+	po := "1"
+	orderNorm := "top"
+	if strings.EqualFold(order, "bottom") {
+		po = "0"
+		orderNorm = "bottom"
+	}
+	endpoint := fmt.Sprintf(
+		"https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=%d&po=%s&np=1&fltt=2&invt=2&fid=f3&fs=%s&fields=f12,f14,f2,f3,f62,f184,f128,f136",
+		limit, po, url.QueryEscape(fs),
+	)
+	body, err := httpGetBytes(ctx, endpoint, map[string]string{
+		"Referer": "https://quote.eastmoney.com/",
+	})
+	if err != nil {
+		return "", err
+	}
+	return parseSectorRankJSON(kindNorm, orderNorm, body)
+}
+
+func parseSectorRankJSON(kind, order string, body []byte) (string, error) {
+	var payload struct {
+		Data struct {
+			Diff []map[string]any `json:"diff"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return "", err
+	}
+	rows := make([]sectorRankOut, 0, len(payload.Data.Diff))
+	for _, d := range payload.Data.Diff {
+		code, _ := d["f12"].(string)
+		name, _ := d["f14"].(string)
+		lead, _ := d["f128"].(string)
+		rows = append(rows, sectorRankOut{
+			Code:               code,
+			Name:               name,
+			ChangePercent:      round2(toFloat(d["f3"])),
+			MainNetInflow:      round2(toFloat(d["f62"])),
+			MainNetRatioPct:    round2(toFloat(d["f184"])),
+			LeadStock:          lead,
+			LeadStockChangePct: round2(toFloat(d["f136"])),
+		})
+	}
+	b, _ := json.Marshal(map[string]any{
+		"kind":    kind,
+		"order":   order,
+		"unit":    "主力净流入单位为元",
+		"sectors": rows,
+	})
+	return string(b), nil
+}
+
+type fundHoldingOut struct {
+	Code       string  `json:"code"`
+	Name       string  `json:"name"`
+	WeightPct  float64 `json:"weightPct"`
+	ChangeType string  `json:"changeType,omitempty"`
+}
+
+func execGetFundHoldings(ctx context.Context, symbol string) (string, error) {
+	code6, ok := extractFundCode6(symbol)
+	if !ok {
+		return "", fmt.Errorf("无法识别的 6 位基金/ETF 代码: %s", symbol)
+	}
+	endpoint := fmt.Sprintf(
+		"https://fundmobapi.eastmoney.com/FundMNewApi/FundMNInverstPosition?FCODE=%s&deviceid=Wap&plat=Wap&product=EFund&version=2.0.0",
+		url.QueryEscape(code6),
+	)
+	body, err := httpGetBytes(ctx, endpoint, map[string]string{
+		"Referer": "https://fundf10.eastmoney.com/",
+	})
+	if err != nil {
+		return "", err
+	}
+	return parseFundHoldingsJSON(code6, body)
+}
+
+func parseFundHoldingsJSON(code string, body []byte) (string, error) {
+	var payload struct {
+		Expansion string `json:"Expansion"`
+		Datas     struct {
+			FundStocks []struct {
+				GPDM     string `json:"GPDM"`
+				GPJC     string `json:"GPJC"`
+				JZBL     string `json:"JZBL"`
+				PCTNVCHG string `json:"PCTNVCHG"`
+			} `json:"fundStocks"`
+		} `json:"Datas"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return "", err
+	}
+	holdings := make([]fundHoldingOut, 0, len(payload.Datas.FundStocks))
+	for _, s := range payload.Datas.FundStocks {
+		w, _ := strconv.ParseFloat(strings.TrimSpace(s.JZBL), 64)
+		holdings = append(holdings, fundHoldingOut{
+			Code:       strings.TrimSpace(s.GPDM),
+			Name:       strings.TrimSpace(s.GPJC),
+			WeightPct:  round2(w),
+			ChangeType: strings.TrimSpace(s.PCTNVCHG),
+		})
+	}
+	b, _ := json.Marshal(map[string]any{
+		"fundCode":   code,
+		"reportDate": payload.Expansion,
+		"holdings":   holdings,
 	})
 	return string(b), nil
 }

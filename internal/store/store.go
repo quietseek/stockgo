@@ -623,6 +623,7 @@ func (s *PortfolioService) SaveSettings(settings model.AppSettings) (model.AppSt
 
 	s.state.Settings = settings
 	s.state = normalizeState(s.state)
+	acpclient.SyncInvestorProfileToWorkspace(s.state.Settings.ACP.WorkDir, s.state.Settings.InvestorProfile)
 	return s.state, s.saveLocked()
 }
 

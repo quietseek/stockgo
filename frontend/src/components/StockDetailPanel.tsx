@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, Edit2, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { isMobilePlatform } from '../services/wailsBridge';
 import type {
@@ -12,6 +12,7 @@ import type {
   MarketStatusKind,
   PositionMetrics,
   StockDailyHeatPoint,
+  StockThesis,
   Transaction,
   WatchlistItem,
 } from '../types/domain';
@@ -44,6 +45,8 @@ interface StockDetailPanelProps {
   onEditTransaction: (tx: Transaction) => void;
   onDeleteTransaction: (id: string) => void;
   onDiagnoseAI: (item: WatchlistItem) => void;
+  onUpdateThesis?: (item: WatchlistItem, thesis: StockThesis) => Promise<void> | void;
+  onReviewThesisAI?: (item: WatchlistItem) => void;
 }
 
 const TX_TYPE_LABELS: Record<Transaction['type'], string> = {
@@ -790,6 +793,8 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
   onEditTransaction,
   onDeleteTransaction,
   onDiagnoseAI,
+  onUpdateThesis,
+  onReviewThesisAI,
 }) => {
   const [overlay, setOverlay] = useState<MainOverlayMode>('ma');
   const [showVolume, setShowVolume] = useState(true);
@@ -798,6 +803,13 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
   const [subIndicator, setSubIndicator] = useState<SubIndicatorMode>('macd');
   const [eventTab, setEventTab] = useState<'signals' | 'anomalies' | 'dividends'>('signals');
   const [metricsExpanded, setMetricsExpanded] = useState(false);
+  const [editingThesis, setEditingThesis] = useState(false);
+  const [thesisSummary, setThesisSummary] = useState('');
+  const [thesisInvalidation, setThesisInvalidation] = useState('');
+
+  useEffect(() => {
+    setEditingThesis(false);
+  }, [item?.symbol]);
 
   const isCompactMobile =
     isMobilePlatform() || (typeof window !== 'undefined' && window.innerWidth <= 640);
@@ -1347,6 +1359,102 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
                       ))}
                     </div>
                   )
+                )}
+              </section>
+            )}
+
+            {/* Investment Thesis Card */}
+            {onUpdateThesis && (
+              <section className="mg-detail-card">
+                <div className="mg-card-head">
+                  <span className="mg-card-title">买入逻辑档案</span>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {onReviewThesisAI && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => onReviewThesisAI(item)}
+                        title="让 AI 对照财务与新闻核验逻辑是否完整"
+                      >
+                        <Sparkles size={12} /> AI 回溯
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        if (!editingThesis) {
+                          setThesisSummary(item.thesis?.summary || '');
+                          setThesisInvalidation(item.thesis?.invalidation || '');
+                          setEditingThesis(true);
+                        } else {
+                          setEditingThesis(false);
+                        }
+                      }}
+                    >
+                      {editingThesis ? '取消' : item.thesis?.summary ? '编辑' : '记录逻辑'}
+                    </button>
+                  </div>
+                </div>
+
+                {editingThesis ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div className="field">
+                      <label>核心买入逻辑</label>
+                      <textarea
+                        rows={2}
+                        className="input"
+                        placeholder="为什么买入或关注这只标的？（业绩增速 / 估值低位 / 景气反转等）"
+                        value={thesisSummary}
+                        onChange={(e) => setThesisSummary(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label>证伪 / 退出条件（可选）</label>
+                      <input
+                        type="text"
+                        className="input"
+                        placeholder="出现什么信号说明逻辑破灭？（如：毛利率下滑 / 跌破关键支撑）"
+                        value={thesisInvalidation}
+                        onChange={(e) => setThesisInvalidation(e.target.value)}
+                      />
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={async () => {
+                          await onUpdateThesis(item, {
+                            summary: thesisSummary.trim(),
+                            invalidation: thesisInvalidation.trim(),
+                            updatedAt: new Date().toISOString(),
+                          });
+                          setEditingThesis(false);
+                        }}
+                      >
+                        保存逻辑
+                      </button>
+                    </div>
+                  </div>
+                ) : item.thesis?.summary || item.thesis?.invalidation ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
+                    {item.thesis.summary && (
+                      <div style={{ color: 'var(--text-primary)', lineHeight: 1.55 }}>
+                        <strong style={{ color: 'var(--text-secondary)' }}>核心逻辑：</strong>
+                        {item.thesis.summary}
+                      </div>
+                    )}
+                    {item.thesis.invalidation && (
+                      <div style={{ color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                        <strong>证伪条件：</strong>
+                        {item.thesis.invalidation}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="mg-empty-inline">
+                    <span>记录买入理由与退出条件后，AI 诊断和回溯将自动对照核验</span>
+                  </div>
                 )}
               </section>
             )}

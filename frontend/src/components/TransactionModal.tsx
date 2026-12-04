@@ -1,23 +1,37 @@
-import React, { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Sparkles, X } from 'lucide-react';
 import type {
   Currency,
+  FxRates,
   LiveQuote,
+  PortfolioSummary,
   Transaction,
   TransactionType,
   WatchlistItem,
 } from '../types/domain';
-import { currencySymbol, formatMoney, normalizeSymbolKey } from '../utils/format';
+import { simulateTradeImpact, type TradeImpactSimulation } from '../engine/tradeAnalytics';
+import {
+  currencySymbol,
+  formatMoney,
+  formatPercent,
+  formatPrice,
+  normalizeSymbolKey,
+} from '../utils/format';
 import { Select } from './ui/Select';
 
 interface TransactionModalProps {
   open: boolean;
   watchlist: WatchlistItem[];
+  transactions?: Transaction[];
   quotes: Record<string, LiveQuote>;
+  fxRates?: FxRates;
+  summary?: PortfolioSummary;
+  maxSingleWeightPct?: number;
   defaultItem?: WatchlistItem | null;
   editingTx?: Transaction | null;
   onClose: () => void;
   onSave: (tx: Transaction, isEdit: boolean) => void;
+  onEvaluateWithAI?: (item: WatchlistItem, tx: Transaction, sim: TradeImpactSimulation) => void;
 }
 
 function nowLocalInput(): string {
@@ -29,11 +43,16 @@ function nowLocalInput(): string {
 export const TransactionModal: React.FC<TransactionModalProps> = ({
   open,
   watchlist,
+  transactions = [],
   quotes,
+  fxRates,
+  summary,
+  maxSingleWeightPct = 0,
   defaultItem,
   editingTx,
   onClose,
   onSave,
+  onEvaluateWithAI,
 }) => {
   const [symbol, setSymbol] = useState('');
   const [txType, setTxType] = useState<TransactionType>('buy');
@@ -73,8 +92,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setNote('');
   }, [open, defaultItem, editingTx, watchlist, quotes]);
 
-  if (!open) return null;
-
   const selectedItem = watchlist.find(
     (w) => normalizeSymbolKey(w.symbol) === normalizeSymbolKey(symbol)
   );
@@ -94,11 +111,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       ? parsedAmount - parsedFee
       : parsedFee || parsedAmount;
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedItem && !editingTx) return;
-
-    const tx: Transaction = {
+  const draftTx: Transaction | null = useMemo(() => {
+    if (!open || (!selectedItem && !editingTx)) return null;
+    return {
       id: editingTx?.id || '',
       symbol: selectedItem?.symbol || editingTx!.symbol,
       name: selectedItem?.name || editingTx!.name,
@@ -112,8 +127,41 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       executedAt,
       note: note.trim(),
     };
+  }, [
+    open,
+    selectedItem,
+    editingTx,
+    txType,
+    parsedShares,
+    parsedPrice,
+    parsedAmount,
+    parsedFee,
+    currency,
+    executedAt,
+    note,
+  ]);
 
-    onSave(tx, Boolean(editingTx));
+  const impactSim = useMemo<TradeImpactSimulation | null>(() => {
+    if (!open || !draftTx || !summary || !fxRates) return null;
+    if (draftTx.type !== 'buy' && draftTx.type !== 'sell') return null;
+    return simulateTradeImpact({
+      watchlist,
+      transactions,
+      quotes,
+      fxRates,
+      summary,
+      proposedTx: draftTx,
+      editingTxId: editingTx?.id || null,
+      maxSingleWeightPct,
+    });
+  }, [open, draftTx, summary, fxRates, watchlist, transactions, quotes, editingTx?.id, maxSingleWeightPct]);
+
+  if (!open) return null;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draftTx) return;
+    onSave(draftTx, Boolean(editingTx));
     onClose();
   };
 
@@ -282,9 +330,107 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 {formatMoney(estimatedTotal, currency)}
               </span>
             </div>
+
+            {impactSim && impactSim.valid && (
+              <div
+                className="metric-tile"
+                style={{
+                  gap: 6,
+                  border: impactSim.exceedsMaxWeight
+                    ? '1px solid var(--up)'
+                    : '1px solid var(--border-subtle)',
+                  background: impactSim.exceedsMaxWeight ? 'var(--up-soft)' : undefined,
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    fontSize: 11.5,
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <span>成交后持仓 / 成本试算</span>
+                  <span className="num">
+                    {impactSim.beforeShares} → <strong>{impactSim.afterShares}</strong> 股
+                  </span>
+                </div>
+                <div
+                  className="num"
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    fontSize: 11.5,
+                  }}
+                >
+                  <span style={{ color: 'var(--text-muted)' }}>
+                    均价 {formatPrice(impactSim.beforeAvgCost, selectedItem?.assetType)} →{' '}
+                    <strong style={{ color: 'var(--text-primary)' }}>
+                      {formatPrice(impactSim.afterAvgCost, selectedItem?.assetType)}
+                    </strong>
+                    {impactSim.avgCostDeltaPct != null
+                      ? ` (${formatPercent(impactSim.avgCostDeltaPct)})`
+                      : ''}
+                  </span>
+                  <span style={{ color: impactSim.exceedsMaxWeight ? 'var(--up)' : 'var(--text-muted)' }}>
+                    仓位 {impactSim.beforeWeightPct.toFixed(1)}% →{' '}
+                    <strong>{impactSim.afterWeightPct.toFixed(1)}%</strong>
+                  </span>
+                </div>
+                {impactSim.estimatedRealizedPnl != null && (
+                  <div
+                    className="num"
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      fontSize: 11.5,
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <span>本笔预计实现盈亏</span>
+                    <strong style={{ color: impactSim.estimatedRealizedPnl >= 0 ? 'var(--up)' : 'var(--down)' }}>
+                      {formatMoney(impactSim.estimatedRealizedPnl, impactSim.currency, { signed: true })}
+                    </strong>
+                  </div>
+                )}
+                {impactSim.exceedsMaxWeight && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      fontSize: 11.5,
+                      color: 'var(--up)',
+                      fontWeight: 500,
+                    }}
+                  >
+                    <AlertTriangle size={12} style={{ flexShrink: 0 }} />
+                    <span>
+                      成交后单票占比 ({impactSim.afterWeightPct.toFixed(1)}%) 超出个人仓位红线 (
+                      {impactSim.maxSingleWeightPct.toFixed(0)}%)
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="modal-footer">
+            {onEvaluateWithAI && selectedItem && draftTx && impactSim && impactSim.valid && (
+              <button
+                type="button"
+                className="btn"
+                style={{ marginRight: 'auto' }}
+                onClick={() => {
+                  onEvaluateWithAI(selectedItem, draftTx, impactSim);
+                  onClose();
+                }}
+              >
+                <Sparkles size={13} /> AI 交易前评估
+              </button>
+            )}
             <button type="button" className="btn" onClick={onClose}>
               取消
             </button>

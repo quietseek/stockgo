@@ -1,4 +1,5 @@
 import type {
+  InvestorProfile,
   KlinePoint,
   LiveQuote,
   PortfolioSummary,
@@ -7,7 +8,44 @@ import type {
   Transaction,
   WatchlistItem,
 } from '../types/domain';
+import type { TradeBehaviorReport, TradeImpactSimulation } from '../engine/tradeAnalytics';
 import { formatMoney, formatPercent, formatPrice, marketLabel, normalizeSymbolKey } from './format';
+
+const STYLE_LABELS: Record<string, string> = {
+  value: '价值红利 / 低估长持',
+  growth: '成长趋势 / 景气赛道',
+  swing: '波段交易 / 量价择时',
+  dca: '指数 / ETF 定期定投',
+  balanced: '核心-卫星均衡配置',
+};
+
+const RISK_LABELS: Record<string, string> = {
+  conservative: '保守型（严控回撤优先）',
+  moderate: '稳健型（收益与回撤平衡）',
+  aggressive: '进取型（可承受较高波动）',
+};
+
+export function formatInvestorProfileContext(profile?: InvestorProfile | null): string {
+  if (!profile) return '';
+  const lines: string[] = [];
+  if (profile.style && STYLE_LABELS[profile.style]) {
+    lines.push(`- 投资风格: ${STYLE_LABELS[profile.style]}`);
+  }
+  if (profile.riskTolerance && RISK_LABELS[profile.riskTolerance]) {
+    lines.push(`- 风险偏好: ${RISK_LABELS[profile.riskTolerance]}`);
+  }
+  if (profile.maxSingleWeightPct > 0) {
+    lines.push(`- 单票仓位红线: ${profile.maxSingleWeightPct.toFixed(0)}%`);
+  }
+  if (profile.stopLossRule?.trim()) {
+    lines.push(`- 止损与风控纪律: ${profile.stopLossRule.trim()}`);
+  }
+  if (profile.customPrompt?.trim()) {
+    lines.push(`- 个性化补充偏好: ${profile.customPrompt.trim()}`);
+  }
+  if (lines.length === 0) return '';
+  return `【个人投资风格画像】\n${lines.join('\n')}`;
+}
 
 export function buildStockDiagnosisPrompt(params: {
   item: WatchlistItem;
@@ -18,8 +56,19 @@ export function buildStockDiagnosisPrompt(params: {
   signals: StockSignalBadge[];
   fundFlow?: { mainNet: number; mainNetRatio: number; retailNet: number; date: string } | null;
   mcpAttached: boolean;
+  investorProfile?: InvestorProfile | null;
 }): string {
-  const { item, quote, position, transactions, kline, signals, fundFlow, mcpAttached } = params;
+  const {
+    item,
+    quote,
+    position,
+    transactions,
+    kline,
+    signals,
+    fundFlow,
+    mcpAttached,
+    investorProfile,
+  } = params;
   const recentBars = kline.slice(-10);
   const latest = recentBars[recentBars.length - 1];
 
@@ -42,6 +91,13 @@ export function buildStockDiagnosisPrompt(params: {
 - 累计已实现盈亏(含分红减费): ${formatMoney(position.realizedPnl, position.currency, { signed: true })} | 总盈亏: ${formatMoney(position.totalPnl, position.currency, { signed: true })}`
       : '- 当前为纯自选观察标的，尚无持仓记录。',
   ];
+
+  if (item.thesis && (item.thesis.summary || item.thesis.invalidation)) {
+    lines.push('', '### 2.5 我预设的买入逻辑档案');
+    if (item.thesis.summary) lines.push(`- 核心逻辑: ${item.thesis.summary}`);
+    if (item.thesis.catalysts) lines.push(`- 关键催化: ${item.thesis.catalysts}`);
+    if (item.thesis.invalidation) lines.push(`- 证伪/退出条件: ${item.thesis.invalidation}`);
+  }
 
   if (transactions.length > 0) {
     lines.push('- 最近交易流水:');
@@ -74,15 +130,21 @@ export function buildStockDiagnosisPrompt(params: {
     );
   }
 
+  const profileCtx = formatInvestorProfileContext(investorProfile);
+  if (profileCtx) {
+    lines.push('', profileCtx);
+  }
+
   lines.push(
     '',
     '### 请输出结构化诊断（使用中文 Markdown）',
     '1. **一句话结论与当前所处趋势阶段**（多头/震荡/弱势及量价配合情况）',
-    '2. **技术面关键位**：支撑位、阻力位与均线/MACD/RSI 共振信号',
-    '3. **结合我当前持仓成本的应对策略**：加仓/持有/分批止盈/风控止损区间建议',
-    '4. **核心风险提示**（需警惕的催化或基本面/流动性风险）',
+    '2. **基本面与消息面核验**（如有工具请查近期财务指标与公告/快讯；公募基金可查前十大重仓）',
+    '3. **技术面关键位**：支撑位、阻力位与均线/MACD/RSI 共振信号',
+    '4. **结合我当前持仓成本与投资风格的应对策略**：加仓/持有/分批止盈/风控止损区间建议',
+    '5. **核心风险提示**（需警惕的催化或基本面/流动性风险）',
     mcpAttached
-      ? '（提示：当前会话已挂载 `stock-sdk` MCP 工具，如需补充资金流、板块强弱或历史K线可按需调用。）'
+      ? '（提示：当前会话已启用行情/基本面工具，如需补充财务摘要、公告快讯、板块排行、基金重仓或资金流请按需调用。）'
       : '（注意：以上分析仅供参考，不构成具体投资承诺。）'
   );
 
@@ -94,8 +156,9 @@ export function buildPortfolioReviewPrompt(params: {
   quotes: Record<string, LiveQuote>;
   summary: PortfolioSummary;
   mcpAttached: boolean;
+  investorProfile?: InvestorProfile | null;
 }): string {
-  const { watchlist, quotes, summary, mcpAttached } = params;
+  const { watchlist, quotes, summary, mcpAttached, investorProfile } = params;
 
   const holdingRows = watchlist
     .map((w) => {
@@ -106,6 +169,8 @@ export function buildPortfolioReviewPrompt(params: {
       return `| ${w.name}(${w.symbol}) | ${marketLabel(w.market)} | ${pos.hasPosition ? pos.shares : '已清仓'} | ${formatPrice(pos.avgCost)} | ${q ? formatPrice(q.price) : '--'} | ${pos.weightPct.toFixed(1)}% | ${formatMoney(pos.unrealizedPnl, pos.currency, { signed: true })} (${formatPercent(pos.unrealizedPnlPct)}) | ${formatMoney(pos.realizedPnl, pos.currency, { signed: true })} |`;
     })
     .filter(Boolean);
+
+  const profileCtx = formatInvestorProfileContext(investorProfile);
 
   return [
     '请对我的跨市场自选股持仓组合进行一次全面复盘与风控体检：',
@@ -121,12 +186,13 @@ export function buildPortfolioReviewPrompt(params: {
     '| 标的 | 市场 | 持仓量 | 成本价 | 现价 | 仓位 | 持有浮盈亏 | 已实现盈亏 |',
     '| --- | --- | --- | --- | --- | --- | --- | --- |',
     ...(holdingRows.length > 0 ? holdingRows : ['| 暂无持仓记录 | - | - | - | - | - | - | - |']),
+    ...(profileCtx ? ['', profileCtx] : []),
     '',
     '### 请给出专业复盘报告',
     '1. **收益归因**：哪些标的是主要利润引擎，哪些在拖累净值？已实现收益与浮盈的平衡如何？',
-    '2. **仓位与集中度体检**：单一标的或单一市场（A/港/美）是否过度集中？跨币种暴露是否合理？',
+    '2. **仓位与集中度体检**：单一标的或单一市场（A/港/美）是否突破我的仓位红线？跨币种暴露是否合理？',
     '3. **再平衡与操作清单**：按优先级列出 3 条可执行调仓或观察建议（含触发条件）。',
-    mcpAttached ? '（可调用已挂载的 `stock-sdk` MCP 补充大盘与板块背景。）' : '',
+    mcpAttached ? '（可调用内置工具补充行业板块强弱、基金重仓或大盘背景。）' : '',
   ]
     .filter(Boolean)
     .join('\n');
@@ -138,8 +204,9 @@ export function buildMarketBriefingPrompt(params: {
   quotes: Record<string, LiveQuote>;
   summary: PortfolioSummary;
   mcpAttached: boolean;
+  investorProfile?: InvestorProfile | null;
 }): string {
-  const { indices, watchlist, quotes, summary, mcpAttached } = params;
+  const { indices, watchlist, quotes, summary, mcpAttached, investorProfile } = params;
 
   const idxLines = indices.map(
     (idx) => `- ${idx.name}: ${formatPrice(idx.price)} (${formatPercent(idx.changePercent)})`
@@ -155,6 +222,8 @@ export function buildMarketBriefingPrompt(params: {
         `- ${w.name}(${w.symbol}): ${formatPrice(q!.price)} (${formatPercent(q!.changePercent)})`
     );
 
+  const profileCtx = formatInvestorProfileContext(investorProfile);
+
   return [
     '请结合以下主要指数和我的自选股实时表现，生成一份简洁高效的「今日盘面速报」：',
     '',
@@ -165,12 +234,157 @@ export function buildMarketBriefingPrompt(params: {
     ...(movers.length > 0 ? movers : ['- 暂无行情数据']),
     '',
     `### 我的组合今日表现: ${formatMoney(summary.todayPnlCNY, 'CNY', { signed: true })} (${formatPercent(summary.todayPnlPct)})`,
+    ...(profileCtx ? ['', profileCtx] : []),
     '',
     '请用 3 分钟可读完的篇幅总结：',
-    '1. **跨市场情绪温度计**（A 股 / 港股 / 美股风险偏好对比）',
+    '1. **跨市场情绪与主线板块**（A 股 / 港股 / 美股风险偏好对比，以及领涨/领跌主线板块）',
     '2. **我的自选异动点评**（领涨/领跌标的的可能驱动与观察点）',
     '3. **今日盯盘重点提醒**（值得重点留意的临界点或防守位）',
-    mcpAttached ? '（欢迎通过 `stock-sdk` MCP 查询行业/概念板块涨跌幅或资金流来增强盘面解读。）' : '',
+    mcpAttached ? '（欢迎先调用 `get_sector_rank` 与 `get_stock_news` 获取今日领涨板块和 7×24 市场快讯，再给出盘面解读。）' : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function buildTradeBehaviorPrompt(params: {
+  report: TradeBehaviorReport;
+  investorProfile?: InvestorProfile | null;
+}): string {
+  const { report, investorProfile } = params;
+  const profileCtx = formatInvestorProfileContext(investorProfile);
+
+  const mktLines = report.marketAttributions.map(
+    (m) =>
+      `| ${marketLabel(m.market)} | ${m.holdingCount} 只 | ${formatMoney(m.marketValueCNY, 'CNY')} (${m.weightPct.toFixed(1)}%) | ${formatMoney(m.realizedPnlCNY, 'CNY', { signed: true })} | ${formatMoney(m.unrealizedPnlCNY, 'CNY', { signed: true })} | ${formatMoney(m.totalPnlCNY, 'CNY', { signed: true })} |`
+  );
+
+  const monthLines = report.monthlyStats.map(
+    (m) =>
+      `- ${m.month}: 买入 ${m.buyCount} 笔 / 卖出 ${m.sellCount} 笔 | 已实现盈亏 ${formatMoney(m.realizedPnlCNY, 'CNY', { signed: true })} | 费用 ${formatMoney(m.feeCNY, 'CNY')}`
+  );
+
+  return [
+    '请作为我的「个人交易行为与投研教练」，基于我本地账本的真实历史交易统计做一次深度行为体检：',
+    '',
+    '### 1. 交易绩效与行为核心统计（折算 CNY）',
+    `- 交易笔数: 共 ${report.totalTxCount} 笔（买入 ${report.buyCount} / 卖出 ${report.sellCount} / 分红 ${report.dividendCount}）`,
+    `- 已平仓/减仓胜率: ${report.winRatePct != null ? `${report.winRatePct.toFixed(1)}% (${report.winCount}盈 / ${report.lossCount}亏)` : '暂无已平仓记录'}`,
+    `- 盈亏比: ${report.profitLossRatio != null ? `${report.profitLossRatio.toFixed(2)}（单笔均盈 ${formatMoney(report.avgWinCNY, 'CNY')} / 均亏 ${formatMoney(report.avgLossCNY, 'CNY')}）` : '暂无足够样本'}`,
+    `- 平均持仓周期: ${report.avgHoldingDays != null ? `约 ${report.avgHoldingDays.toFixed(1)} 天` : 'N/A'}`,
+    `- 累计总盈亏: ${formatMoney(report.totalPnlCNY, 'CNY', { signed: true })}（已实现 ${formatMoney(report.totalRealizedPnlCNY, 'CNY', { signed: true })} + 浮盈亏 ${formatMoney(report.totalUnrealizedPnlCNY, 'CNY', { signed: true })}）`,
+    `- 累计分红: ${formatMoney(report.totalDividendCNY, 'CNY')} | 累计手续费/税费: ${formatMoney(report.totalFeeCNY, 'CNY')}${report.feeToTurnoverPct != null ? `（占成交额 ${report.feeToTurnoverPct.toFixed(3)}%）` : ''}`,
+    report.maxPositionName
+      ? `- 最大单一持仓: ${report.maxPositionName} (${report.maxPositionSymbol})，仓位占比 ${report.maxPositionWeightPct.toFixed(1)}%`
+      : '- 当前无持仓标的',
+    '',
+    '### 2. 分市场收益归因',
+    '| 市场 | 持仓数 | 市值占比 | 已实现盈亏 | 持有浮盈亏 | 总盈亏 |',
+    '| --- | --- | --- | --- | --- | --- |',
+    ...(mktLines.length > 0 ? mktLines : ['| 暂无数据 | - | - | - | - | - |']),
+    '',
+    '### 3. 近 6 个月交易节奏',
+    ...(monthLines.length > 0 ? monthLines : ['- 暂无月度流水']),
+    '',
+    '### 4. 盈亏榜首与系统初筛行为信号',
+    `- 盈利前 3: ${report.topWinners.length > 0 ? report.topWinners.map((w) => `${w.name}(${formatMoney(w.totalPnlCNY, 'CNY', { signed: true })})`).join('、') : '无'}`,
+    `- 亏损前 3: ${report.topLosers.length > 0 ? report.topLosers.map((l) => `${l.name}(${formatMoney(l.totalPnlCNY, 'CNY', { signed: true })})`).join('、') : '无'}`,
+    ...(report.behaviorFlags.length > 0
+      ? report.behaviorFlags.map((f) => `- ⚠️ ${f}`)
+      : ['- 暂未触发明显风险信号']),
+    ...(profileCtx ? ['', profileCtx] : []),
+    '',
+    '### 请输出「交易行为体检报告」（中文 Markdown）',
+    '1. **交易习惯画像**：我的真实交易行为是否与设定的投资风格匹配？偏左侧抄底、右侧追涨还是高频折腾？',
+    '2. **心理偏差诊断**：重点剖析是否存在处置效应（拿亏不拿盈）、仓位失衡、过早止盈或交易摩擦损耗。',
+    '3. **下阶段 3 条可量化的交易纪律改进清单**（直接可执行的仓位、止损或操作频率守则）。',
+  ].join('\n');
+}
+
+export function buildPreTradeEvaluationPrompt(params: {
+  item: WatchlistItem;
+  proposedTx: Transaction;
+  sim: TradeImpactSimulation;
+  quote?: LiveQuote;
+  investorProfile?: InvestorProfile | null;
+  mcpAttached: boolean;
+}): string {
+  const { item, proposedTx, sim, quote, investorProfile, mcpAttached } = params;
+  const actionLabel = proposedTx.type === 'buy' ? '买入 / 加仓' : '卖出 / 减仓';
+  const profileCtx = formatInvestorProfileContext(investorProfile);
+
+  return [
+    `我正准备执行一笔 **${actionLabel}** 操作，请你作为「交易前冷静风控官」帮我做一次决策前评估：`,
+    '',
+    '### 1. 拟执行交易计划',
+    `- 标的: **${item.name} (${item.symbol}, ${marketLabel(item.market)})**`,
+    `- 方向与数量: ${actionLabel} ${proposedTx.shares} 股 @ ${formatPrice(proposedTx.price, item.assetType)} ${proposedTx.currency}（手续费 ${proposedTx.fee}，涉及资金约 ${formatMoney(sim.tradeValue, sim.currency)}）`,
+    quote
+      ? `- 当前市价: ${formatPrice(quote.price, item.assetType)} ${quote.currency}（当日 ${formatPercent(quote.changePercent)}，PE ${quote.pe != null ? quote.pe.toFixed(2) : 'N/A'}）`
+      : '',
+    proposedTx.note ? `- 本笔操作备注/理由: ${proposedTx.note}` : '',
+    '',
+    '### 2. 账本精确试算结果（成交前后对比）',
+    `- 持仓股数: ${sim.beforeShares} → **${sim.afterShares}**`,
+    `- 移动加权成本价: ${formatPrice(sim.beforeAvgCost, item.assetType)} → **${formatPrice(sim.afterAvgCost, item.assetType)}**${sim.avgCostDeltaPct != null ? `（变化 ${formatPercent(sim.avgCostDeltaPct)}）` : ''}`,
+    `- 组合仓位占比: ${sim.beforeWeightPct.toFixed(1)}% → **${sim.afterWeightPct.toFixed(1)}%**（变化 ${sim.weightDeltaPct >= 0 ? '+' : ''}${sim.weightDeltaPct.toFixed(1)}%）`,
+    sim.estimatedRealizedPnl != null
+      ? `- 本笔预计锁定已实现盈亏: ${formatMoney(sim.estimatedRealizedPnl, sim.currency, { signed: true })}`
+      : '',
+    sim.exceedsMaxWeight
+      ? `- ⚠️ **仓位红线预警**：成交后单票占比将达到 ${sim.afterWeightPct.toFixed(1)}%，超过个人设定的 ${sim.maxSingleWeightPct.toFixed(0)}% 上限！`
+      : '',
+    item.thesis?.summary ? `- 该标的既定买入逻辑: ${item.thesis.summary}` : '',
+    item.thesis?.invalidation ? `- 该标的证伪条件: ${item.thesis.invalidation}` : '',
+    ...(profileCtx ? ['', profileCtx] : []),
+    '',
+    '### 请给出冷静评估（简明扼要，1 分钟读完）',
+    '1. **结论评级**：推荐执行 / 建议分批缩小仓位 / 建议暂缓观望（并说明核心原因）',
+    '2. **仓位与成本合理性**：此次加减仓对风险敞口和盈亏比的影响是否划算？',
+    '3. **反向质疑（Devil’s Advocate）**：列出 2 个可能让我后悔的风险点，以及执行后的止损/防守价位建议。',
+    mcpAttached ? '（可按需调用行情工具核验该标的近期 K 线、资金流或最新公告。）' : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function buildThesisReviewPrompt(params: {
+  item: WatchlistItem;
+  quote?: LiveQuote;
+  position?: PositionMetrics;
+  transactions: Transaction[];
+  investorProfile?: InvestorProfile | null;
+  mcpAttached: boolean;
+}): string {
+  const { item, quote, position, transactions, investorProfile, mcpAttached } = params;
+  const profileCtx = formatInvestorProfileContext(investorProfile);
+
+  return [
+    `请帮我梳理并回溯标的 **${item.name} (${item.symbol}, ${marketLabel(item.market)})** 的投资逻辑（Thesis Tracking）：`,
+    '',
+    '### 当前持仓与行情',
+    quote
+      ? `- 最新价: ${formatPrice(quote.price, item.assetType)} ${quote.currency} (${formatPercent(quote.changePercent)}) | PE: ${quote.pe != null ? quote.pe.toFixed(2) : 'N/A'} | PB: ${quote.pb != null ? quote.pb.toFixed(2) : 'N/A'}`
+      : '- 暂未获取到实时报价',
+    position && position.hasPosition
+      ? `- 当前持仓: ${position.shares} 股 | 成本价: ${formatPrice(position.avgCost)} | 浮盈亏: ${formatPercent(position.unrealizedPnlPct)} | 仓位占比: ${position.weightPct.toFixed(1)}%`
+      : '- 当前为自选观察标的（无持仓）',
+    item.thesis?.summary ? `- 历史记录的核心逻辑: ${item.thesis.summary}` : '- 尚未记录正式投资逻辑',
+    item.thesis?.catalysts ? `- 历史记录的催化剂: ${item.thesis.catalysts}` : '',
+    item.thesis?.invalidation ? `- 历史记录的证伪条件: ${item.thesis.invalidation}` : '',
+    transactions.length > 0
+      ? `- 历史交易备注摘录: ${transactions
+          .filter((t) => t.note)
+          .slice(-5)
+          .map((t) => `[${t.executedAt.slice(0, 10)} ${t.type}] ${t.note}`)
+          .join('；') || '无备注'}`
+      : '',
+    ...(profileCtx ? ['', profileCtx] : []),
+    '',
+    '### 请输出投资逻辑追踪卡',
+    '1. **3 条核心看多逻辑（Core Thesis）**：结合最新财务与行业景气度提炼（如有工具请核验 `get_financial_summary` 和 `get_stock_news`）',
+    '2. **关键证伪条件（Invalidation Triggers）**：出现哪 2~3 种基本面或价格信号时，说明买入逻辑已被破坏，应果断退出？',
+    '3. **现状对照检查**：当前价格与基本面是否依然支持持有/介入？给出「逻辑完整 / 逻辑削弱 / 逻辑证伪」三选一判定。',
+    mcpAttached ? '（建议优先调用财务摘要与近期公告工具进行核验。）' : '',
   ]
     .filter(Boolean)
     .join('\n');

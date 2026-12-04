@@ -23,6 +23,7 @@ import type {
   ChartMode,
   ChatTurn,
   DetectedEnvironment,
+  InsightScope,
   LiveQuote,
   PendingPermission,
   ProviderEvent,
@@ -45,12 +46,17 @@ import {
   type StockDetailExtras,
 } from './services/marketService';
 import { computePortfolioSummary } from './engine/ledger';
+import { computeTradeBehaviorReport, type TradeImpactSimulation } from './engine/tradeAnalytics';
 import { formatMoney, formatPercent, formatPrice, normalizeSymbolKey } from './utils/format';
 import { BACK_PRIORITY, useBackHandler } from './utils/mobileBack';
 import {
   buildMarketBriefingPrompt,
   buildPortfolioReviewPrompt,
+  buildPreTradeEvaluationPrompt,
   buildStockDiagnosisPrompt,
+  buildThesisReviewPrompt,
+  buildTradeBehaviorPrompt,
+  formatInvestorProfileContext,
 } from './utils/promptBuilder';
 import {
   appendStreamChunk,
@@ -93,7 +99,7 @@ const AUTO_COLLAPSE_WIDTH = 580;
 
 interface PendingTurnMeta {
   title: string;
-  scope: 'stock' | 'portfolio' | 'market' | 'chat';
+  scope: InsightScope;
   symbol: string;
   prompt: string;
   agentName: string;
@@ -881,8 +887,14 @@ export function App() {
         ],
       }));
 
+      const profileCtx = formatInvestorProfileContext(appState?.settings.investorProfile);
+      let finalSystemContext = systemContext.trim();
+      if (profileCtx && !promptText.includes('【个人投资风格画像】') && !finalSystemContext.includes('【个人投资风格画像】')) {
+        finalSystemContext = finalSystemContext ? `${finalSystemContext}\n\n${profileCtx}` : profileCtx;
+      }
+
       try {
-        await backend.sendProviderPrompt(activeProvider, promptText, systemContext);
+        await backend.sendProviderPrompt(activeProvider, promptText, finalSystemContext);
       } catch (err) {
         const msg = err instanceof Error ? err.message : '发送失败';
         pendingMetaRef.current = null;
@@ -897,6 +909,7 @@ export function App() {
       chatTurnsByKey,
       selectedItem,
       mobileMode,
+      appState?.settings.investorProfile,
       showToast,
       updateTurnsForKey,
     ]
@@ -940,6 +953,7 @@ export function App() {
       signals: bundle?.signals || [],
       fundFlow: bundle?.fundFlowSummary || null,
       mcpAttached: Boolean(activeProvider?.enableMarketTools),
+      investorProfile: appState.settings.investorProfile,
     });
     await dispatchPrompt(`诊断 ${selectedItem.name}`, prompt, 'stock', selectedItem.symbol);
   }, [
@@ -960,6 +974,7 @@ export function App() {
       quotes,
       summary,
       mcpAttached: Boolean(activeProvider?.enableMarketTools),
+      investorProfile: appState.settings.investorProfile,
     });
     await dispatchPrompt('持仓组合复盘', prompt, 'portfolio', '');
   }, [appState, quotes, summary, activeProvider, dispatchPrompt]);
@@ -972,9 +987,66 @@ export function App() {
       quotes,
       summary,
       mcpAttached: Boolean(activeProvider?.enableMarketTools),
+      investorProfile: appState.settings.investorProfile,
     });
     await dispatchPrompt('今日盘面速报', prompt, 'market', '');
   }, [appState, indices, quotes, summary, activeProvider, dispatchPrompt]);
+
+  const handleQuickBehaviorReview = useCallback(async () => {
+    if (!appState) return;
+    const report = computeTradeBehaviorReport(
+      appState.watchlist,
+      appState.transactions,
+      quotes,
+      appState.settings.fxRates,
+      appState.settings.investorProfile?.maxSingleWeightPct ?? 0
+    );
+    const prompt = buildTradeBehaviorPrompt({
+      report,
+      investorProfile: appState.settings.investorProfile,
+    });
+    await dispatchPrompt('交易行为体检', prompt, 'behavior', '');
+  }, [appState, quotes, dispatchPrompt]);
+
+  const handleQuickThesisReview = useCallback(async () => {
+    if (!appState || !selectedItem) return;
+    const prompt = buildThesisReviewPrompt({
+      item: selectedItem,
+      quote: selectedQuote,
+      position: selectedPosition,
+      transactions: selectedTransactions,
+      investorProfile: appState.settings.investorProfile,
+      mcpAttached: Boolean(activeProvider?.enableMarketTools),
+    });
+    await dispatchPrompt(`逻辑回溯 ${selectedItem.name}`, prompt, 'stock', selectedItem.symbol);
+  }, [
+    appState,
+    selectedItem,
+    selectedQuote,
+    selectedPosition,
+    selectedTransactions,
+    activeProvider,
+    dispatchPrompt,
+  ]);
+
+  const handleEvaluatePreTrade = useCallback(
+    async (item: WatchlistItem, proposedTx: Transaction, sim: TradeImpactSimulation) => {
+      if (!appState) return;
+      await openRightPane('ai', item.symbol);
+      const q = quotes[normalizeSymbolKey(item.symbol)];
+      const prompt = buildPreTradeEvaluationPrompt({
+        item,
+        proposedTx,
+        sim,
+        quote: q,
+        investorProfile: appState.settings.investorProfile,
+        mcpAttached: Boolean(activeProvider?.enableMarketTools),
+      });
+      const label = proposedTx.type === 'buy' ? '买入前评估' : '卖出前评估';
+      await dispatchPrompt(`${label} ${item.name}`, prompt, 'stock', item.symbol);
+    },
+    [appState, openRightPane, quotes, activeProvider, dispatchPrompt]
+  );
 
   const handleSendChat = useCallback(
     async (text: string, includeSelectedContext: boolean) => {
@@ -1160,6 +1232,8 @@ export function App() {
       onQuickStockDiagnose={() => void handleQuickStockDiagnose()}
       onQuickPortfolioReview={() => void handleQuickPortfolioReview()}
       onQuickMarketBriefing={() => void handleQuickMarketBriefing()}
+      onQuickBehaviorReview={() => void handleQuickBehaviorReview()}
+      onQuickThesisReview={() => void handleQuickThesisReview()}
       onSendMessage={(text, inc) => void handleSendChat(text, inc)}
       onCancelPrompt={() => void backend.cancelProviderPrompt()}
       onNewSession={() => void handleNewSession()}
@@ -1231,6 +1305,15 @@ export function App() {
         }
         await handleQuickStockDiagnose();
       }}
+      onUpdateThesis={async (item, thesis) => {
+        const saved = await backend.updateWatchlistItem({ ...item, thesis });
+        setAppState(saved);
+        showToast('买入逻辑已保存');
+      }}
+      onReviewThesisAI={async (item) => {
+        await openRightPane('ai', item.symbol);
+        await handleQuickThesisReview();
+      }}
     />
   );
 
@@ -1271,11 +1354,16 @@ export function App() {
       <TransactionModal
         open={txModalOpen}
         watchlist={appState.watchlist}
+        transactions={appState.transactions}
         quotes={quotes}
+        fxRates={appState.settings.fxRates}
+        summary={summary}
+        maxSingleWeightPct={appState.settings.investorProfile?.maxSingleWeightPct ?? 25}
         defaultItem={txDefaultItem}
         editingTx={editingTx}
         onClose={() => setTxModalOpen(false)}
         onSave={handleSaveTransaction}
+        onEvaluateWithAI={(item, tx, sim) => void handleEvaluatePreTrade(item, tx, sim)}
       />
 
       {!mobileMode && (

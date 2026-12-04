@@ -20,10 +20,13 @@ import {
   ACP_AGENT_PRESETS,
   type AppSettings,
   type DetectedEnvironment,
+  type InvestorProfile,
+  type InvestorStyle,
   type ProviderKind,
   type ProviderModel,
   type ProviderProfile,
   type ProviderStatus,
+  type RiskTolerance,
 } from '../types/domain';
 import { backend, isMobilePlatform } from '../services/wailsBridge';
 import { BACK_PRIORITY, useBackHandler } from '../utils/mobileBack';
@@ -55,6 +58,22 @@ const CLOUD_KIND_OPTIONS: SelectOption[] = [
   { value: 'openai', label: 'OpenAI 兼容 API', hint: 'GPT / DeepSeek / Kimi / Ollama' },
   { value: 'anthropic', label: 'Anthropic API', hint: 'Claude Messages' },
   { value: 'gemini', label: 'Gemini API', hint: 'Google AI Studio' },
+];
+
+const INVESTOR_STYLE_OPTIONS: SelectOption[] = [
+  { value: '', label: '未指定（通用投研）' },
+  { value: 'value', label: '价值红利', hint: '低估长持 / 股息现金流' },
+  { value: 'growth', label: '成长趋势', hint: '高景气赛道 / 业绩增速' },
+  { value: 'swing', label: '波段交易', hint: '量价形态 / 顺势择时' },
+  { value: 'dca', label: '指数定投', hint: 'ETF / 基金分批定投' },
+  { value: 'balanced', label: '核心-卫星均衡', hint: '底仓稳健 + 弹性仓位' },
+];
+
+const RISK_TOLERANCE_OPTIONS: SelectOption[] = [
+  { value: '', label: '未指定' },
+  { value: 'conservative', label: '保守型', hint: '严控回撤优先' },
+  { value: 'moderate', label: '稳健型', hint: '收益与回撤平衡' },
+  { value: 'aggressive', label: '进取型', hint: '可承受较高波动' },
 ];
 
 const HTTP_PRESETS: { label: string; kind: ProviderKind; baseUrl: string; model: string; vision: boolean }[] = [
@@ -270,6 +289,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const cloudProviders = useMemo(
     () => draft.providers.filter((p) => p.kind !== 'acp'),
     [draft.providers]
+  );
+
+  const investorProfile: InvestorProfile = draft.investorProfile ?? {
+    style: '',
+    riskTolerance: '',
+    maxSingleWeightPct: 25,
+    stopLossRule: '',
+    customPrompt: '',
+  };
+
+  const updateInvestorProfile = useCallback(
+    (patch: Partial<InvestorProfile>, immediate = false) => {
+      commit(
+        (prev) => ({
+          ...prev,
+          investorProfile: {
+            style: prev.investorProfile?.style ?? '',
+            riskTolerance: prev.investorProfile?.riskTolerance ?? '',
+            maxSingleWeightPct: prev.investorProfile?.maxSingleWeightPct ?? 25,
+            stopLossRule: prev.investorProfile?.stopLossRule ?? '',
+            customPrompt: prev.investorProfile?.customPrompt ?? '',
+            ...patch,
+          },
+        }),
+        immediate
+      );
+    },
+    [commit]
   );
 
   // Upsert an ACP card into draft.providers when modified or installed
@@ -1101,6 +1148,83 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 })}
               </div>
             )}
+
+            {/* Section 3: Personal Investor Profile (Injected into AI System Prompt & ACP AGENTS.md) */}
+            <div className="mg-settings-title" style={{ marginTop: 12 }}>
+              个人投资画像（AI 投研护栏）
+            </div>
+
+            <div className="mg-setting-row">
+              <div className="mg-setting-label">
+                <strong>投资风格</strong>
+                <span>注入 AI 提示词，使策略建议贴合个人体系</span>
+              </div>
+              <div style={{ width: 185 }}>
+                <Select
+                  title="选择投资风格"
+                  value={investorProfile.style || ''}
+                  options={INVESTOR_STYLE_OPTIONS}
+                  onChange={(v) => updateInvestorProfile({ style: v as InvestorStyle }, true)}
+                />
+              </div>
+            </div>
+
+            <div className="mg-setting-row">
+              <div className="mg-setting-label">
+                <strong>风险偏好</strong>
+                <span>决定回撤提示与仓位控制尺度</span>
+              </div>
+              <div style={{ width: 185 }}>
+                <Select
+                  title="选择风险偏好"
+                  value={investorProfile.riskTolerance || ''}
+                  options={RISK_TOLERANCE_OPTIONS}
+                  onChange={(v) => updateInvestorProfile({ riskTolerance: v as RiskTolerance }, true)}
+                />
+              </div>
+            </div>
+
+            <div className="mg-setting-row">
+              <div className="mg-setting-label">
+                <strong>单票仓位红线 (%)</strong>
+                <span>记账试算与组合体检超限时自动高亮预警</span>
+              </div>
+              <input
+                type="number"
+                min={5}
+                max={100}
+                step={5}
+                className="input num"
+                style={{ width: 92, textAlign: 'right' }}
+                value={investorProfile.maxSingleWeightPct || 25}
+                onChange={(e) => {
+                  const n = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+                  updateInvestorProfile({ maxSingleWeightPct: n });
+                }}
+              />
+            </div>
+
+            <div className="field">
+              <label>止损与风控纪律（可选）</label>
+              <input
+                type="text"
+                className="input"
+                placeholder="例如：单票回撤 10% 减半，跌破 20 日均线不加仓"
+                value={investorProfile.stopLossRule || ''}
+                onChange={(e) => updateInvestorProfile({ stopLossRule: e.target.value })}
+              />
+            </div>
+
+            <div className="field">
+              <label>自定义投研偏好补充（可选）</label>
+              <textarea
+                rows={2}
+                className="input"
+                placeholder="例如：偏好高股息与自由现金流，不参与 ST 与纯题材炒作"
+                value={investorProfile.customPrompt || ''}
+                onChange={(e) => updateInvestorProfile({ customPrompt: e.target.value })}
+              />
+            </div>
           </div>
         )}
 

@@ -44,6 +44,8 @@ interface AIInsightPanelProps {
   onQuickStockDiagnose: () => void;
   onQuickPortfolioReview: () => void;
   onQuickMarketBriefing: () => void;
+  onQuickBehaviorReview: () => void;
+  onQuickThesisReview?: () => void;
   onSendMessage: (text: string, includeSelectedContext: boolean) => void;
   onCancelPrompt: () => void;
   onNewSession: () => void;
@@ -69,6 +71,11 @@ function scopeBadgeLabel(rec: InsightRecord): string {
   if (rec.symbol) return rec.symbol;
   if (rec.scope === 'portfolio') return '组合';
   if (rec.scope === 'market') return '盘面';
+  if (rec.scope === 'behavior') return '行为';
+  if (rec.scope === 'compare') return '对比';
+  if (rec.scope === 'screener') return '选股';
+  if (rec.scope === 'backtest') return '回测';
+  if (rec.scope === 'alert') return '异动';
   return '对话';
 }
 
@@ -186,6 +193,8 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
   onQuickStockDiagnose,
   onQuickPortfolioReview,
   onQuickMarketBriefing,
+  onQuickBehaviorReview,
+  onQuickThesisReview,
   onSendMessage,
   onCancelPrompt,
   onNewSession,
@@ -388,6 +397,24 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
                 >
                   盘面速报
                 </button>
+                <button
+                  type="button"
+                  className="mg-pill-btn"
+                  disabled={providerStatus.busy}
+                  onClick={onQuickBehaviorReview}
+                >
+                  行为体检
+                </button>
+                {selectedItem && onQuickThesisReview && (
+                  <button
+                    type="button"
+                    className="mg-pill-btn"
+                    disabled={providerStatus.busy}
+                    onClick={onQuickThesisReview}
+                  >
+                    逻辑回溯
+                  </button>
+                )}
               </div>
 
               {providerStatus.lastError && (

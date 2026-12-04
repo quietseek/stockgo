@@ -22,7 +22,7 @@ const (
 	defaultOpenAIBaseURL    = "https://api.openai.com/v1"
 	defaultAnthropicBaseURL = "https://api.anthropic.com"
 	defaultGeminiBaseURL    = "https://generativelanguage.googleapis.com"
-	maxToolRounds           = 5
+	maxToolRounds           = 7
 )
 
 type chatMsg struct {

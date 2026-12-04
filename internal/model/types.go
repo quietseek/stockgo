@@ -29,18 +29,47 @@ const (
 	CurrencyUSD Currency = "USD"
 )
 
+// PriceLevel represents an AI-suggested or user-marked key price line rendered on K-line charts.
+type PriceLevel struct {
+	ID        string  `json:"id"`
+	Price     float64 `json:"price"`
+	Kind      string  `json:"kind"`   // "support" | "resistance" | "stop_loss" | "target"
+	Label     string  `json:"label"`
+	Source    string  `json:"source"` // "ai" | "user"
+	CreatedAt string  `json:"createdAt,omitempty"`
+}
+
+// StockThesis stores the user's investment thesis and invalidation criteria for a tracked security.
+type StockThesis struct {
+	Summary      string `json:"summary"`
+	Catalysts    string `json:"catalysts,omitempty"`
+	Invalidation string `json:"invalidation,omitempty"`
+	UpdatedAt    string `json:"updatedAt,omitempty"`
+}
+
+// InvestorProfile describes the user's personal investment style and risk guardrails injected into AI prompts.
+type InvestorProfile struct {
+	Style              string  `json:"style"`              // "value" | "growth" | "swing" | "dca" | "balanced" | ""
+	RiskTolerance      string  `json:"riskTolerance"`      // "conservative" | "moderate" | "aggressive" | ""
+	MaxSingleWeightPct float64 `json:"maxSingleWeightPct"` // e.g. 25 means 25% max per single security
+	StopLossRule       string  `json:"stopLossRule,omitempty"`
+	CustomPrompt       string  `json:"customPrompt,omitempty"`
+}
+
 // WatchlistItem represents one tracked security in the user's watchlist.
 type WatchlistItem struct {
-	Symbol    string    `json:"symbol"`
-	Code      string    `json:"code"`
-	Name      string    `json:"name"`
-	Market    Market    `json:"market"`
-	AssetType AssetType `json:"assetType"`
-	Currency  Currency  `json:"currency"`
-	Group     string    `json:"group"`
-	Note      string    `json:"note"`
-	Order     int       `json:"order"`
-	AddedAt   string    `json:"addedAt"`
+	Symbol      string       `json:"symbol"`
+	Code        string       `json:"code"`
+	Name        string       `json:"name"`
+	Market      Market       `json:"market"`
+	AssetType   AssetType    `json:"assetType"`
+	Currency    Currency     `json:"currency"`
+	Group       string       `json:"group"`
+	Note        string       `json:"note"`
+	Order       int          `json:"order"`
+	AddedAt     string       `json:"addedAt"`
+	Thesis      *StockThesis `json:"thesis,omitempty"`
+	PriceLevels []PriceLevel `json:"priceLevels,omitempty"`
 }
 
 // TransactionType enumerates supported ledger operations.
@@ -148,6 +177,7 @@ type AppSettings struct {
 	Providers          []ProviderProfile `json:"providers"`
 	ActiveProviderID   string            `json:"activeProviderId"`
 	VisionProviderID   string            `json:"visionProviderId"`
+	InvestorProfile    *InvestorProfile  `json:"investorProfile,omitempty"`
 }
 
 // InsightBlock persists a single chronological timeline item (thought/text/tool/plan) in an AI insight.

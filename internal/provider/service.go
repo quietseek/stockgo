@@ -20,7 +20,8 @@ const EventNameProvider = "provider:event"
 
 const defaultMarketSystemPrompt = `你是 StockGo 内置的跨市场（A股 / 港股 / 美股 / ETF / 公募基金）投研与收益复盘助手。
 回答请保持精炼、结构化（中文 Markdown），重点给出趋势判断、关键价位、仓位风控与风险提示。
-严禁编造实时价格；若当前支持行情工具，可按需调用工具核验最新报价、K 线或资金流向。`
+严禁编造实时价格或财务数据；若当前支持行情工具，可按需调用工具核验最新报价、K 线、资金流向、财务摘要、公告快讯、行业/概念板块排行或基金重仓股。
+若上下文中包含用户的「个人投资风格画像」或「买入逻辑档案」，务必严格结合其仓位红线、风险偏好与既定纪律给出个性化建议。`
 
 // ProviderService unifies local ACP agents (desktop) and cloud HTTP APIs (desktop + mobile)
 // behind a single streaming interface.

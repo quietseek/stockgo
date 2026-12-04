@@ -3,6 +3,35 @@ export type AssetType = 'stock' | 'etf' | 'fund' | 'index';
 export type Currency = 'CNY' | 'HKD' | 'USD';
 export type TransactionType = 'buy' | 'sell' | 'dividend' | 'fee';
 
+export type PriceLevelKind = 'support' | 'resistance' | 'stop_loss' | 'target';
+
+export interface PriceLevel {
+  id: string;
+  price: number;
+  kind: PriceLevelKind;
+  label: string;
+  source: 'ai' | 'user';
+  createdAt?: string;
+}
+
+export interface StockThesis {
+  summary: string;
+  catalysts?: string;
+  invalidation?: string;
+  updatedAt?: string;
+}
+
+export type InvestorStyle = '' | 'value' | 'growth' | 'swing' | 'dca' | 'balanced';
+export type RiskTolerance = '' | 'conservative' | 'moderate' | 'aggressive';
+
+export interface InvestorProfile {
+  style: InvestorStyle;
+  riskTolerance: RiskTolerance;
+  maxSingleWeightPct: number;
+  stopLossRule?: string;
+  customPrompt?: string;
+}
+
 export interface WatchlistItem {
   symbol: string;
   code: string;
@@ -14,6 +43,8 @@ export interface WatchlistItem {
   note: string;
   order: number;
   addedAt: string;
+  thesis?: StockThesis;
+  priceLevels?: PriceLevel[];
 }
 
 export interface Transaction {
@@ -154,13 +185,25 @@ export interface AppSettings {
   providers: ProviderProfile[];
   activeProviderId: string;
   visionProviderId: string;
+  investorProfile?: InvestorProfile;
 }
+
+export type InsightScope =
+  | 'stock'
+  | 'portfolio'
+  | 'market'
+  | 'chat'
+  | 'behavior'
+  | 'compare'
+  | 'screener'
+  | 'backtest'
+  | 'alert';
 
 export interface InsightRecord {
   id: string;
   sessionId?: string;
   title: string;
-  scope: 'stock' | 'portfolio' | 'market' | 'chat';
+  scope: InsightScope;
   symbol: string;
   prompt: string;
   response: string;

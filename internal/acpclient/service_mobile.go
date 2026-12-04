@@ -31,6 +31,9 @@ func DefaultWorkspaceDir() string {
 	return ""
 }
 
+// SyncInvestorProfileToWorkspace is a no-op on mobile platforms.
+func SyncInvestorProfileToWorkspace(_ string, _ *model.InvestorProfile) {}
+
 // DefaultACPConfig returns an empty default ACP configuration on mobile.
 func DefaultACPConfig() model.ACPConfig {
 	return model.ACPConfig{
