@@ -90,8 +90,36 @@ function toSDKUSCode(symbol: string): string {
   return stripPrefix(symbol.trim()).toUpperCase();
 }
 
+function stripFundPrefix(sym: string): string {
+  return sym.trim().replace(/^(jj|sh|sz|bj)/i, '');
+}
+
 function toSDKFundCode(symbol: string): string {
-  return stripPrefix(symbol.trim());
+  return stripFundPrefix(symbol);
+}
+
+/**
+ * Converts Tencent's `v_jj` fund quote fields into consistent NAV metrics.
+ * `stock-sdk`'s `FundQuote.change` parses Tencent field `t[7]`, which is the
+ * daily percentage change (e.g. `-0.6527` means `-0.6527%`), NOT the absolute
+ * NAV delta in CNY.
+ */
+export function computeFundQuoteMetrics(
+  nav: number,
+  rawChangePercent: number
+): { prevClose: number; change: number; changePercent: number } {
+  const safeNav = Number.isFinite(nav) && nav > 0 ? nav : 0;
+  const pct = Number.isFinite(rawChangePercent) ? rawChangePercent : 0;
+  if (safeNav <= 0) {
+    return { prevClose: 0, change: 0, changePercent: pct };
+  }
+  const denom = 1 + pct / 100;
+  if (denom <= 0) {
+    return { prevClose: safeNav, change: 0, changePercent: pct };
+  }
+  const prevClose = safeNav / denom;
+  const change = safeNav - prevClose;
+  return { prevClose, change, changePercent: pct };
 }
 
 /**
@@ -259,12 +287,11 @@ export async function fetchWatchlistQuotes(items: WatchlistItem[]): Promise<Reco
     tasks.push(
       stockSDK.quotes.fund(Array.from(fundMap.keys())).then((quotes) => {
         for (const q of quotes) {
-          const clean = stripPrefix(q.code);
+          const clean = stripFundPrefix(q.code);
           const matched = fundMap.get(clean);
           const sym = matched?.symbol ?? clean;
           const key = normalizeSymbolKey(sym);
-          const prevNav = q.nav - q.change;
-          const pct = prevNav > 0 ? (q.change / prevNav) * 100 : 0;
+          const { prevClose, change, changePercent } = computeFundQuoteMetrics(q.nav, q.change);
           result[key] = {
             symbol: sym,
             code: clean,
@@ -273,12 +300,12 @@ export async function fetchWatchlistQuotes(items: WatchlistItem[]): Promise<Reco
             assetType: 'fund',
             currency: 'CNY',
             price: q.nav,
-            prevClose: prevNav > 0 ? prevNav : q.nav,
+            prevClose,
             open: q.nav,
             high: q.nav,
             low: q.nav,
-            change: q.change,
-            changePercent: pct,
+            change,
+            changePercent,
             volume: 0,
             amount: 0,
             turnoverRate: null,
@@ -371,6 +398,10 @@ export async function searchSecurities(keyword: string): Promise<SearchSuggestio
     let currency: Currency = 'CNY';
     let symbol = item.code;
 
+    const isExchangeCN = mktLower === 'sh' || mktLower === 'sz' || mktLower === 'bj';
+    const isOffExchangeFund =
+      mktLower === 'jj' || rawType === 'JJ' || (!isExchangeCN && cat === 'fund');
+
     if (mktLower === 'hk') {
       market = 'HK';
       currency = 'HKD';
@@ -383,16 +414,16 @@ export async function searchSecurities(keyword: string): Promise<SearchSuggestio
       const clean = stripPrefix(item.code).toUpperCase();
       symbol = `us${clean}`;
       if (cat === 'index') assetType = 'index';
-    } else if (cat === 'fund' || rawType === 'JJ' || mktLower === 'jj') {
+    } else if (isOffExchangeFund) {
       market = 'FUND';
       assetType = 'fund';
       currency = 'CNY';
-      symbol = stripPrefix(item.code);
+      symbol = stripFundPrefix(item.code);
     } else {
       market = 'CN';
       currency = 'CNY';
       symbol = toSDKCNCode(item.code);
-      if (cat === 'etf' || rawType.includes('ETF') || rawType === 'LOF' || /^(51|56|58|15|16)/.test(stripPrefix(item.code))) {
+      if (cat === 'etf' || cat === 'fund' || rawType.includes('ETF') || rawType === 'LOF' || /^(51|56|58|15|16)/.test(stripPrefix(item.code))) {
         assetType = 'etf';
       } else if (cat === 'index' || rawType === 'ZS') {
         assetType = 'index';
