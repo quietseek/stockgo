@@ -11,7 +11,7 @@ info:
   description: "StockGo" # Also used as Windows FileDescription / Open with display name
   copyright: "© 2026 quietseek" # Copyright text
   comments: "跨市场自选股收益看板与 AI 洞察应用" # Comments
-  version: "0.4.0" # The application version
+  version: "0.4.1" # The application version
   # cfBundleIconName: "appicon" # The macOS icon name in Assets.car icon bundles (optional)
   #                               # Should match the name of your .icon file without the extension
   #                               # If not set and Assets.car exists, defaults to "appicon"
@@ -21,7 +21,7 @@ info:
 ios:
   bundleID: "ai.stockgo.app"
   displayName: "StockGo"
-  version: "0.4.0"
+  version: "0.4.1"
   company: "quietseek"
   minIOSVersion: "15.0"
   comments: "跨市场自选股收益看板与 AI 洞察应用"

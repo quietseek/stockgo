@@ -2,6 +2,31 @@
 
 每个版本发布时，GitHub Release 的说明取自本文件对应版本的小节，按「修复问题、新增功能、优化改进、下载地址」组织，没有内容的小节不写。发版前请先在这里补充内容。
 
+## v0.4.1
+
+<!-- 亮点：修复 AI 行情工具频繁调用失败（EOF 断连）问题，接入腾讯/新浪/东财多源主备兜底与瞬时重试，并支持展开查看工具失败详情 -->
+
+### 修复问题
+
+- **修复 AI 内置行情工具频繁失败被跳过的问题**：针对东方财富 `push2` / `push2his` 网关频繁主动断连（`EOF`）导致实时行情、大盘指数、K 线、资金流向与板块排行调用失败的问题，重构为多数据源主备链路——实时行情与大盘指数主用腾讯行情（`qt.gtimg.cn`）、K 线主用腾讯复权 K 线（`web.ifzq.gtimg.cn`，覆盖 A/港/美股日周月 K 线）、资金流向与板块排行主用新浪资金流接口，并全部保留东财等备用源自动回退。
+- **修复基金重仓接口限流时静默返回空持仓及东财行情分支越界隐患**：校验基金持仓接口返回码（`ErrCode != 0` 时返回明确错误），并修正东财批量行情中存在无效代码时的切片索引对齐问题。
+
+### 优化改进
+
+- **工具请求瞬时重试与失败详情透传**：行情工具底层 HTTP 请求新增对 `EOF` / 连接重置 / 429 / 5xx 的自动重试，搜索工具补充腾讯 `smartbox` 备用源；OpenAI / Anthropic / Gemini 三个流式通道在工具失败时均透传 `ToolDetail`，支持在对话工具卡片中点击展开查看具体报错原因。
+
+### 下载地址
+
+| 系统 | 安装包 |
+| --- | --- |
+| macOS（Apple 芯片与 Intel 通用） | [StockGo-0.4.1-mac-universal.dmg](https://github.com/quietseek/stockgo/releases/download/v0.4.1/StockGo-0.4.1-mac-universal.dmg) |
+| Windows 10 / 11 | [StockGo-0.4.1-win-x64-setup.exe](https://github.com/quietseek/stockgo/releases/download/v0.4.1/StockGo-0.4.1-win-x64-setup.exe) |
+| Linux（Debian / Ubuntu） | [StockGo-0.4.1-linux-amd64.deb](https://github.com/quietseek/stockgo/releases/download/v0.4.1/StockGo-0.4.1-linux-amd64.deb) |
+| Android（ARM64 正式签名安装包） | [StockGo-0.4.1-android-arm64.apk](https://github.com/quietseek/stockgo/releases/download/v0.4.1/StockGo-0.4.1-android-arm64.apk) |
+| iOS（Simulator 测试包） | [StockGo-0.4.1-ios-simulator.app.zip](https://github.com/quietseek/stockgo/releases/download/v0.4.1/StockGo-0.4.1-ios-simulator.app.zip) |
+
+> Windows 需要 WebView2 运行时；Linux 需要 GTK 4 与 WebKitGTK 6.0；Android 支持从 `v0.3.0`（正式签名版）起直接覆盖升级，也可在「设置 → 关于」中应用内一键在线更新。
+
 ## v0.4.0
 
 <!-- 亮点：AI 全链路投研工具箱（选股回测/多标的 PK/基金穿透/研报速读/受控动作卡片）、K 线 AI 价位联动、桌面双模式迷你浮窗与老板键、供应商模型下拉检索 -->
