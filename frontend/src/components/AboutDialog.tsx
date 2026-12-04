@@ -1,11 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { ExternalLink, RefreshCw } from 'lucide-react';
 import type { AppInfo, UpdateCheck, UpdateProgress } from '../types/domain';
 import { backend } from '../services/wailsBridge';
 import { cleanReleaseNotes } from '../utils/releaseNotes';
 import { DialogSheet } from './ui/DialogSheet';
+import { MarkdownContent } from './ui/MarkdownContent';
 
 export interface UpdateState {
   checking: boolean;
@@ -173,26 +172,7 @@ export const AboutContent: React.FC<AboutContentProps> = ({
         <div className="mg-about-notes">
           <div className="mg-about-notes-title">v{r.latest} 更新内容</div>
           <div className="mg-about-notes-body mg-about-markdown">
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
-              components={{
-                a: ({ href, children, ...props }) => (
-                  <a
-                    {...props}
-                    href={href}
-                    onClick={(e) => {
-                      if (!href) return;
-                      e.preventDefault();
-                      void backend.openExternal(href);
-                    }}
-                  >
-                    {children}
-                  </a>
-                ),
-              }}
-            >
-              {cleanedNotes}
-            </ReactMarkdown>
+            <MarkdownContent>{cleanedNotes}</MarkdownContent>
           </div>
         </div>
       )}

@@ -1,7 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import {
   AlertCircle,
   ArrowUp,
@@ -32,6 +30,7 @@ import type {
 import { isMobilePlatform } from '../services/wailsBridge';
 import { normalizeSymbolKey } from '../utils/format';
 import { BACK_PRIORITY, useBackHandler } from '../utils/mobileBack';
+import { MarkdownContent } from './ui/MarkdownContent';
 
 interface AIInsightPanelProps {
   providers: ProviderProfile[];
@@ -92,7 +91,7 @@ const ThoughtBlockView: React.FC<{ text: string }> = ({ text }) => {
       </button>
       {open && (
         <div className="ai-thought-body">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{cleaned}</ReactMarkdown>
+          <MarkdownContent>{cleaned}</MarkdownContent>
         </div>
       )}
     </div>
@@ -168,7 +167,7 @@ const TimelineBlocks: React.FC<{ blocks: AssistantBlock[] }> = ({ blocks }) => (
       }
       return (
         <div key={block.id} className="ai-markdown">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{block.text}</ReactMarkdown>
+          <MarkdownContent>{block.text}</MarkdownContent>
         </div>
       );
     })}
@@ -419,7 +418,7 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
                         <TimelineBlocks blocks={turn.blocks} />
                       ) : turn.content ? (
                         <div className="ai-markdown">
-                          <ReactMarkdown remarkPlugins={[remarkGfm]}>{turn.content}</ReactMarkdown>
+                          <MarkdownContent>{turn.content}</MarkdownContent>
                         </div>
                       ) : turn.streaming ? (
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)' }}>
