@@ -314,3 +314,55 @@ func TestListModels_Validation(t *testing.T) {
 		t.Fatalf("expected error for ACP provider")
 	}
 }
+
+func TestStreamOpenAI_ToolFailureEmitsToolDetail(t *testing.T) {
+	round := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		round++
+		w.Header().Set("Content-Type", "text/event-stream")
+		if round == 1 {
+			_, _ = w.Write([]byte(
+				"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"unknown_tool\",\"arguments\":\"{}\"}}]}}]}\n\n" +
+					"data: [DONE]\n\n",
+			))
+			return
+		}
+		_, _ = w.Write([]byte(
+			"data: {\"choices\":[{\"delta\":{\"content\":\"已处理\"}}]}\n\n" +
+				"data: [DONE]\n\n",
+		))
+	}))
+	defer srv.Close()
+
+	profile := model.ProviderProfile{
+		ID:                "oai-tool-err",
+		Name:              "OpenAI Tool Test",
+		Kind:              model.ProviderOpenAI,
+		BaseURL:           srv.URL,
+		APIKey:            "test-key",
+		Model:             "gpt-4o-mini",
+		EnableMarketTools: true,
+	}
+
+	var events []model.ProviderEvent
+	_, err := streamHTTPChat(
+		context.Background(),
+		profile,
+		[]chatMsg{{Role: "user", Content: "测试工具报错"}},
+		"",
+		"sess-tool",
+		func(e model.ProviderEvent) { events = append(events, e) },
+	)
+	if err != nil {
+		t.Fatalf("streamHTTPChat failed: %v", err)
+	}
+	var gotFailedDetail bool
+	for _, e := range events {
+		if e.Type == "tool_update" && e.ToolStatus == "failed" && strings.Contains(e.ToolDetail, "未知行情工具") {
+			gotFailedDetail = true
+		}
+	}
+	if !gotFailedDetail {
+		t.Fatalf("expected failed tool_update event to include ToolDetail, got: %+v", events)
+	}
+}

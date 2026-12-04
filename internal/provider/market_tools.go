@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -11,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
 // ToolDefinition describes a built-in read-only market tool exposed to cloud HTTP Providers.
@@ -168,7 +171,19 @@ func MarketToolDefs() []ToolDefinition {
 	}
 }
 
-var marketHTTPClient = &http.Client{Timeout: 10 * time.Second}
+const marketDefaultUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) StockGo/1.0"
+
+var marketHTTPClient = &http.Client{
+	Timeout: 10 * time.Second,
+}
+
+func decodeGB18030(b []byte) string {
+	decoded, err := simplifiedchinese.GB18030.NewDecoder().Bytes(b)
+	if err != nil {
+		return string(b)
+	}
+	return string(decoded)
+}
 
 // ExecuteMarketTool runs one of the built-in read-only market tools and returns a compact JSON string.
 func ExecuteMarketTool(ctx context.Context, name string, argsJSON string) (string, error) {
@@ -301,29 +316,70 @@ func extractStringSlice(v any) []string {
 }
 
 func httpGetBytes(ctx context.Context, rawURL string, headers map[string]string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return nil, err
+	const maxAttempts = 2
+	var lastErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(150 * time.Millisecond):
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("User-Agent", marketDefaultUA)
+		req.Header.Set("Accept", "application/json, text/plain, */*")
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := marketHTTPClient.Do(req)
+		if err != nil {
+			lastErr = err
+			if ctx.Err() != nil {
+				return nil, err
+			}
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
+			if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+				continue
+			}
+			return nil, lastErr
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		resp.Body.Close()
+		if readErr != nil {
+			lastErr = readErr
+			if ctx.Err() != nil {
+				return nil, readErr
+			}
+			continue
+		}
+		return body, nil
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) StockGo/1.0")
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	resp, err := marketHTTPClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	return io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	return nil, lastErr
 }
 
 func execSearchStock(ctx context.Context, query string) (string, error) {
 	if query == "" {
 		return `{"results":[]}`, nil
 	}
+	if out, err := execSearchStockEastmoney(ctx, query); err == nil {
+		return out, nil
+	} else {
+		if fbOut, fbErr := execSearchStockTencent(ctx, query); fbErr == nil {
+			return fbOut, nil
+		}
+		return "", err
+	}
+}
+
+func execSearchStockEastmoney(ctx context.Context, query string) (string, error) {
 	endpoint := "https://searchapi.eastmoney.com/api/suggest/get?input=" +
 		url.QueryEscape(query) +
 		"&type=14&token=D43BF722C8E33BDC906FB84D85E326E8&count=8"
@@ -334,9 +390,9 @@ func execSearchStock(ctx context.Context, query string) (string, error) {
 	var payload struct {
 		QuotationCodeTable struct {
 			Data []struct {
-				Code       string `json:"Code"`
-				Name       string `json:"Name"`
-				MktNum     string `json:"MktNum"`
+				Code             string `json:"Code"`
+				Name             string `json:"Name"`
+				MktNum           string `json:"MktNum"`
 				SecurityTypeName string `json:"SecurityTypeName"`
 			} `json:"Data"`
 		} `json:"QuotationCodeTable"`
@@ -364,6 +420,79 @@ func execSearchStock(ctx context.Context, query string) (string, error) {
 			Market: mkt,
 			Type:   d.SecurityTypeName,
 		})
+	}
+	b, _ := json.Marshal(map[string]any{"results": out})
+	return string(b), nil
+}
+
+func execSearchStockTencent(ctx context.Context, query string) (string, error) {
+	endpoint := "https://smartbox.gtimg.cn/s3/?v=2&q=" + url.QueryEscape(query) + "&t=all"
+	body, err := httpGetBytes(ctx, endpoint, map[string]string{
+		"Referer": "https://gu.qq.com/",
+	})
+	if err != nil {
+		return "", err
+	}
+	raw := strings.TrimSpace(string(body))
+	start := strings.IndexByte(raw, '"')
+	end := strings.LastIndexByte(raw, '"')
+	if start < 0 || end <= start {
+		return `{"results":[]}`, nil
+	}
+	inner := raw[start+1 : end]
+	if unquoted, uerr := strconv.Unquote(`"` + inner + `"`); uerr == nil {
+		inner = unquoted
+	}
+	type item struct {
+		Symbol string `json:"symbol"`
+		Code   string `json:"code"`
+		Name   string `json:"name"`
+		Market string `json:"market"`
+		Type   string `json:"type"`
+	}
+	out := make([]item, 0, 8)
+	for _, entry := range strings.Split(inner, "^") {
+		parts := strings.Split(entry, "~")
+		if len(parts) < 5 {
+			continue
+		}
+		mktRaw := strings.ToLower(strings.TrimSpace(parts[0]))
+		codeRaw := strings.TrimSpace(parts[1])
+		name := strings.TrimSpace(parts[2])
+		secType := strings.TrimSpace(parts[4])
+		if codeRaw == "" || name == "" {
+			continue
+		}
+		var sym, mkt, cleanCode string
+		switch mktRaw {
+		case "sh", "sz", "bj":
+			cleanCode = codeRaw
+			sym = mktRaw + cleanCode
+			mkt = "CN"
+		case "hk":
+			cleanCode = strings.ToUpper(codeRaw)
+			sym = "hk" + cleanCode
+			mkt = "HK"
+		case "us":
+			cleanCode = strings.ToUpper(codeRaw)
+			if dot := strings.IndexByte(cleanCode, '.'); dot > 0 {
+				cleanCode = cleanCode[:dot]
+			}
+			sym = "us" + cleanCode
+			mkt = "US"
+		default:
+			continue
+		}
+		out = append(out, item{
+			Symbol: sym,
+			Code:   cleanCode,
+			Name:   name,
+			Market: mkt,
+			Type:   secType,
+		})
+		if len(out) >= 8 {
+			break
+		}
 	}
 	b, _ := json.Marshal(map[string]any{"results": out})
 	return string(b), nil
@@ -439,6 +568,64 @@ func normalizeTencentCode(sym string) string {
 	}
 }
 
+type quoteOut struct {
+	Symbol        string  `json:"symbol"`
+	Name          string  `json:"name"`
+	Price         float64 `json:"price"`
+	Change        float64 `json:"change"`
+	ChangePercent float64 `json:"changePercent"`
+	Open          float64 `json:"open"`
+	PrevClose     float64 `json:"prevClose"`
+	High          float64 `json:"high"`
+	Low           float64 `json:"low"`
+	Amount        float64 `json:"amount"`
+	PE            float64 `json:"pe,omitempty"`
+	PB            float64 `json:"pb,omitempty"`
+	MarketCap     float64 `json:"marketCap,omitempty"`
+}
+
+func toTencentQuoteCode(sym string) string {
+	s := strings.TrimSpace(sym)
+	lower := strings.ToLower(s)
+	switch {
+	case strings.HasPrefix(lower, "sh"), strings.HasPrefix(lower, "sz"), strings.HasPrefix(lower, "bj"):
+		return lower
+	case strings.HasPrefix(lower, "hk"):
+		code := strings.ToUpper(s[2:])
+		if isDigitsOnly(code) {
+			for len(code) < 5 {
+				code = "0" + code
+			}
+		}
+		return "r_hk" + code
+	case strings.HasPrefix(lower, "us"):
+		code := strings.ToUpper(s[2:])
+		switch code {
+		case "IXIC", ".IXIC":
+			return "us.IXIC"
+		case "INX", ".INX":
+			return "us.INX"
+		case "DJI", ".DJI":
+			return "us.DJI"
+		case "NDX", ".NDX":
+			return "us.NDX"
+		default:
+			return "us" + code
+		}
+	default:
+		if len(s) == 6 && isDigitsOnly(s) {
+			if strings.HasPrefix(s, "6") || strings.HasPrefix(s, "5") {
+				return "sh" + s
+			}
+			if strings.HasPrefix(s, "8") || strings.HasPrefix(s, "4") || strings.HasPrefix(s, "92") {
+				return "bj" + s
+			}
+			return "sz" + s
+		}
+		return ""
+	}
+}
+
 func execGetQuotes(ctx context.Context, symbols []string) (string, error) {
 	if len(symbols) == 0 {
 		return `{"quotes":[]}`, nil
@@ -446,32 +633,140 @@ func execGetQuotes(ctx context.Context, symbols []string) (string, error) {
 	if len(symbols) > 10 {
 		symbols = symbols[:10]
 	}
-	codes := make([]string, 0, len(symbols))
+	// Primary: Tencent qt.gtimg.cn (reliable, avoids Eastmoney push2 WAF EOF drops).
+	if out, err := execGetQuotesTencent(ctx, symbols); err == nil {
+		return out, nil
+	} else {
+		// Fallback: Eastmoney push2 ulist.
+		if fbOut, fbErr := execGetQuotesEastmoney(ctx, symbols); fbErr == nil {
+			return fbOut, nil
+		}
+		return "", err
+	}
+}
+
+func execGetQuotesTencent(ctx context.Context, symbols []string) (string, error) {
+	queryCodes := make([]string, 0, len(symbols))
+	keyToSymbol := make(map[string]string, len(symbols))
 	for _, s := range symbols {
-		if c := normalizeTencentCode(s); c != "" {
-			codes = append(codes, c)
+		qCode := toTencentQuoteCode(s)
+		if qCode == "" {
+			continue
+		}
+		if _, dup := keyToSymbol[qCode]; dup {
+			continue
+		}
+		queryCodes = append(queryCodes, qCode)
+		keyToSymbol[qCode] = normalizeTencentCode(s)
+	}
+	if len(queryCodes) == 0 {
+		return `{"quotes":[]}`, nil
+	}
+	endpoint := "https://qt.gtimg.cn/q=" + strings.Join(queryCodes, ",")
+	body, err := httpGetBytes(ctx, endpoint, map[string]string{
+		"Referer": "https://gu.qq.com/",
+	})
+	if err != nil {
+		return "", err
+	}
+	text := decodeGB18030(body)
+	parsed := make(map[string]quoteOut, len(queryCodes))
+	for _, stmt := range strings.Split(text, ";") {
+		stmt = strings.TrimSpace(stmt)
+		if stmt == "" {
+			continue
+		}
+		eq := strings.IndexByte(stmt, '=')
+		if eq < 0 {
+			continue
+		}
+		key := strings.TrimPrefix(strings.TrimSpace(stmt[:eq]), "v_")
+		if key == "" || key == "pv_none_match" {
+			continue
+		}
+		val := strings.Trim(strings.TrimSpace(stmt[eq+1:]), `"`)
+		if val == "" {
+			continue
+		}
+		parts := strings.Split(val, "~")
+		if len(parts) < 38 {
+			continue
+		}
+		mktCode := strings.TrimSpace(parts[0])
+		isCN := mktCode == "1" || mktCode == "51" || mktCode == "62"
+		amount := toFloat(parts[37])
+		if isCN {
+			// parts[35] has "price/volume/amountInYuan" for CN stocks; parts[37] is in 万元.
+			if sub := strings.Split(parts[35], "/"); len(sub) >= 3 && toFloat(sub[2]) > 0 {
+				amount = toFloat(sub[2])
+			} else {
+				amount = amount * 10000
+			}
+		}
+		var pe, pb, mcap float64
+		if len(parts) > 39 {
+			pe = toFloat(parts[39])
+		}
+		if len(parts) > 45 && toFloat(parts[45]) > 0 {
+			mcap = round2(toFloat(parts[45]) * 1e8)
+		}
+		if isCN && len(parts) > 46 {
+			pb = toFloat(parts[46])
+		}
+		sym := keyToSymbol[key]
+		if sym == "" {
+			sym = strings.TrimPrefix(key, "r_")
+		}
+		parsed[key] = quoteOut{
+			Symbol:        sym,
+			Name:          strings.TrimSpace(parts[1]),
+			Price:         toFloat(parts[3]),
+			PrevClose:     toFloat(parts[4]),
+			Open:          toFloat(parts[5]),
+			Change:        toFloat(parts[31]),
+			ChangePercent: toFloat(parts[32]),
+			High:          toFloat(parts[33]),
+			Low:           toFloat(parts[34]),
+			Amount:        round2(amount),
+			PE:            pe,
+			PB:            pb,
+			MarketCap:     mcap,
 		}
 	}
-	// Use Eastmoney ulist batch API (pure UTF-8 JSON, avoids GBK decoding issues).
-	secids := make([]string, 0, len(symbols))
-	for _, s := range symbols {
-		if id, err := symbolToEastmoneySecID(s); err == nil {
-			secids = append(secids, id)
+	results := make([]quoteOut, 0, len(queryCodes))
+	for _, qc := range queryCodes {
+		if q, ok := parsed[qc]; ok {
+			results = append(results, q)
 		}
+	}
+	if len(results) == 0 {
+		return "", errors.New("腾讯行情未返回有效报价")
+	}
+	b, _ := json.Marshal(map[string]any{"quotes": results})
+	return string(b), nil
+}
+
+func execGetQuotesEastmoney(ctx context.Context, symbols []string) (string, error) {
+	secids := make([]string, 0, len(symbols))
+	codes := make([]string, 0, len(symbols))
+	for _, s := range symbols {
+		id, err := symbolToEastmoneySecID(s)
+		if err != nil {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(s)) {
+		case "hkhsi":
+			id = "100.HSI"
+		case "usixic", "us.ixic":
+			id = "100.NDX"
+		case "usinx", "us.inx":
+			id = "100.SPX"
+		}
+		secids = append(secids, id)
+		codes = append(codes, normalizeTencentCode(s))
 	}
 	if len(secids) == 0 {
 		return `{"quotes":[]}`, nil
-	}
-	// Handle well-known global indices explicitly for Eastmoney secids.
-	for i, s := range symbols {
-		switch strings.ToLower(strings.TrimSpace(s)) {
-		case "hkhsi":
-			secids[i] = "100.HSI"
-		case "usixic":
-			secids[i] = "100.NDX"
-		case "usinx":
-			secids[i] = "100.SPX"
-		}
 	}
 	endpoint := "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&invt=2&fields=f2,f3,f4,f5,f6,f9,f12,f13,f14,f15,f16,f17,f18,f20,f23&secids=" +
 		url.QueryEscape(strings.Join(secids, ","))
@@ -488,21 +783,6 @@ func execGetQuotes(ctx context.Context, symbols []string) (string, error) {
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return "", err
-	}
-	type quoteOut struct {
-		Symbol        string  `json:"symbol"`
-		Name          string  `json:"name"`
-		Price         float64 `json:"price"`
-		Change        float64 `json:"change"`
-		ChangePercent float64 `json:"changePercent"`
-		Open          float64 `json:"open"`
-		PrevClose     float64 `json:"prevClose"`
-		High          float64 `json:"high"`
-		Low           float64 `json:"low"`
-		Amount        float64 `json:"amount"`
-		PE            float64 `json:"pe,omitempty"`
-		PB            float64 `json:"pb,omitempty"`
-		MarketCap     float64 `json:"marketCap,omitempty"`
 	}
 	results := make([]quoteOut, 0, len(payload.Data.Diff))
 	for i, d := range payload.Data.Diff {
@@ -548,15 +828,252 @@ type klineBar struct {
 }
 
 func execGetKline(ctx context.Context, symbol, period string, count int) (string, error) {
-	secid, err := symbolToEastmoneySecID(symbol)
-	if err != nil {
+	if _, err := symbolToEastmoneySecID(symbol); err != nil {
 		return "", err
+	}
+	if period == "" {
+		period = "daily"
 	}
 	if count <= 0 {
 		count = 20
 	}
 	if count > 60 {
 		count = 60
+	}
+	// Primary: Tencent web.ifzq.gtimg.cn (pure UTF-8 JSON, avoids push2his EOF drops).
+	if out, err := execGetKlineTencent(ctx, symbol, period, count); err == nil {
+		return out, nil
+	} else {
+		// Fallback 1: Sina CN daily K-line.
+		if strings.EqualFold(period, "daily") {
+			if sinaOut, sinaErr := execGetKlineSina(ctx, symbol, count); sinaErr == nil {
+				return sinaOut, nil
+			}
+		}
+		// Fallback 2: Eastmoney push2his.
+		if emOut, emErr := execGetKlineEastmoney(ctx, symbol, period, count); emErr == nil {
+			return emOut, nil
+		}
+		return "", err
+	}
+}
+
+func finalizeKlineOutput(symbol, name, period string, allBars []klineBar, count int) string {
+	for i := range allBars {
+		if i > 0 && allBars[i].ChangePct == 0 && allBars[i-1].Close > 0 {
+			allBars[i].ChangePct = round2((allBars[i].Close - allBars[i-1].Close) / allBars[i-1].Close * 100)
+		}
+		if i >= 4 {
+			allBars[i].MA5 = round2(avgClose(allBars[i-4 : i+1]))
+		}
+		if i >= 9 {
+			allBars[i].MA10 = round2(avgClose(allBars[i-9 : i+1]))
+		}
+		if i >= 19 {
+			allBars[i].MA20 = round2(avgClose(allBars[i-19 : i+1]))
+		}
+	}
+	if len(allBars) > count {
+		allBars = allBars[len(allBars)-count:]
+	}
+	b, _ := json.Marshal(map[string]any{
+		"symbol": symbol,
+		"name":   name,
+		"period": period,
+		"bars":   allBars,
+	})
+	return string(b)
+}
+
+func resolveTencentUSKlineCode(ctx context.Context, usSym string) string {
+	code := strings.ToUpper(strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(usSym), "us"), "US"))
+	if strings.Contains(code, ".") {
+		return "us" + code
+	}
+	body, err := httpGetBytes(ctx, "https://qt.gtimg.cn/q=us"+url.QueryEscape(code), map[string]string{
+		"Referer": "https://gu.qq.com/",
+	})
+	if err == nil {
+		text := decodeGB18030(body)
+		if eq := strings.IndexByte(text, '='); eq >= 0 {
+			val := strings.Trim(strings.TrimSuffix(strings.TrimSpace(text[eq+1:]), ";"), `"`)
+			if parts := strings.Split(val, "~"); len(parts) > 2 && strings.Contains(parts[2], ".") {
+				return "us" + strings.ToUpper(strings.TrimSpace(parts[2]))
+			}
+		}
+	}
+	return "us" + code + ".OQ"
+}
+
+func toTencentKlineCode(ctx context.Context, sym string) string {
+	s := strings.TrimSpace(sym)
+	lower := strings.ToLower(s)
+	switch {
+	case strings.HasPrefix(lower, "sh"), strings.HasPrefix(lower, "sz"), strings.HasPrefix(lower, "bj"):
+		return lower
+	case strings.HasPrefix(lower, "hk"):
+		code := strings.ToUpper(s[2:])
+		if isDigitsOnly(code) {
+			for len(code) < 5 {
+				code = "0" + code
+			}
+		}
+		return "hk" + code
+	case strings.HasPrefix(lower, "us"):
+		return resolveTencentUSKlineCode(ctx, s)
+	default:
+		return normalizeTencentCode(s)
+	}
+}
+
+func execGetKlineTencent(ctx context.Context, symbol, period string, count int) (string, error) {
+	tPeriod := "day"
+	switch strings.ToLower(period) {
+	case "weekly":
+		tPeriod = "week"
+	case "monthly":
+		tPeriod = "month"
+	}
+	lmt := count + 20
+	tCode := toTencentKlineCode(ctx, symbol)
+	if tCode == "" {
+		return "", fmt.Errorf("无法识别的标的代码: %s", symbol)
+	}
+	endpoint := fmt.Sprintf(
+		"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=%s,%s,,,%d,qfq",
+		url.QueryEscape(tCode), tPeriod, lmt,
+	)
+	body, err := httpGetBytes(ctx, endpoint, map[string]string{
+		"Referer": "https://gu.qq.com/",
+	})
+	if err != nil {
+		return "", err
+	}
+	var payload struct {
+		Code int                        `json:"code"`
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return "", err
+	}
+	rawStock, ok := payload.Data[tCode]
+	if !ok {
+		for _, v := range payload.Data {
+			rawStock = v
+			ok = true
+			break
+		}
+	}
+	if !ok || len(rawStock) == 0 {
+		return "", fmt.Errorf("腾讯 K 线返回空数据: %s", symbol)
+	}
+	var stockMap map[string]json.RawMessage
+	if err := json.Unmarshal(rawStock, &stockMap); err != nil {
+		return "", err
+	}
+	var rawBars json.RawMessage
+	for _, key := range []string{"qfq" + tPeriod, tPeriod} {
+		if v, exists := stockMap[key]; exists && len(v) > 2 {
+			rawBars = v
+			break
+		}
+	}
+	if len(rawBars) == 0 {
+		return "", fmt.Errorf("腾讯 K 线无 %s 数据: %s", tPeriod, symbol)
+	}
+	var rows [][]any
+	if err := json.Unmarshal(rawBars, &rows); err != nil {
+		return "", err
+	}
+	if len(rows) == 0 {
+		return "", fmt.Errorf("腾讯 K 线为空: %s", symbol)
+	}
+	name := ""
+	if qtRaw, exists := stockMap["qt"]; exists {
+		var qtMap map[string][]any
+		if json.Unmarshal(qtRaw, &qtMap) == nil {
+			for _, arr := range qtMap {
+				if len(arr) > 1 {
+					if s, ok := arr[1].(string); ok && strings.TrimSpace(s) != "" {
+						name = strings.TrimSpace(s)
+						break
+					}
+				}
+			}
+		}
+	}
+	allBars := make([]klineBar, 0, len(rows))
+	for _, row := range rows {
+		if len(row) < 6 {
+			continue
+		}
+		dateStr, _ := row[0].(string)
+		if dateStr == "" {
+			continue
+		}
+		allBars = append(allBars, klineBar{
+			Date:   dateStr,
+			Open:   toFloat(row[1]),
+			Close:  toFloat(row[2]),
+			High:   toFloat(row[3]),
+			Low:    toFloat(row[4]),
+			Volume: toFloat(row[5]),
+		})
+	}
+	if len(allBars) == 0 {
+		return "", fmt.Errorf("腾讯 K 线解析为空: %s", symbol)
+	}
+	return finalizeKlineOutput(symbol, name, period, allBars, count), nil
+}
+
+func execGetKlineSina(ctx context.Context, symbol string, count int) (string, error) {
+	cnCode, ok := toCNCanonicalCode(symbol)
+	if !ok {
+		return "", fmt.Errorf("新浪 K 线仅支持 A 股: %s", symbol)
+	}
+	lmt := count + 20
+	endpoint := fmt.Sprintf(
+		"https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketDataService.getKLineData?symbol=%s&scale=240&ma=no&datalen=%d",
+		url.QueryEscape(cnCode), lmt,
+	)
+	body, err := httpGetBytes(ctx, endpoint, map[string]string{
+		"Referer": "https://finance.sina.com.cn/",
+	})
+	if err != nil {
+		return "", err
+	}
+	var rows []struct {
+		Day    string `json:"day"`
+		Open   string `json:"open"`
+		High   string `json:"high"`
+		Low    string `json:"low"`
+		Close  string `json:"close"`
+		Volume string `json:"volume"`
+	}
+	if err := json.Unmarshal(body, &rows); err != nil {
+		return "", err
+	}
+	if len(rows) == 0 {
+		return "", fmt.Errorf("新浪 K 线为空: %s", symbol)
+	}
+	allBars := make([]klineBar, 0, len(rows))
+	for _, r := range rows {
+		allBars = append(allBars, klineBar{
+			Date:   r.Day,
+			Open:   toFloat(r.Open),
+			Close:  toFloat(r.Close),
+			High:   toFloat(r.High),
+			Low:    toFloat(r.Low),
+			Volume: toFloat(r.Volume),
+		})
+	}
+	return finalizeKlineOutput(symbol, "", "daily", allBars, count), nil
+}
+
+func execGetKlineEastmoney(ctx context.Context, symbol, period string, count int) (string, error) {
+	secid, err := symbolToEastmoneySecID(symbol)
+	if err != nil {
+		return "", err
 	}
 	klt := "101"
 	switch strings.ToLower(period) {
@@ -609,27 +1126,7 @@ func execGetKline(ctx context.Context, symbol, period string, count int) (string
 			ChangePct: pct,
 		})
 	}
-	for i := range allBars {
-		if i >= 4 {
-			allBars[i].MA5 = round2(avgClose(allBars[i-4 : i+1]))
-		}
-		if i >= 9 {
-			allBars[i].MA10 = round2(avgClose(allBars[i-9 : i+1]))
-		}
-		if i >= 19 {
-			allBars[i].MA20 = round2(avgClose(allBars[i-19 : i+1]))
-		}
-	}
-	if len(allBars) > count {
-		allBars = allBars[len(allBars)-count:]
-	}
-	b, _ := json.Marshal(map[string]any{
-		"symbol": symbol,
-		"name":   payload.Data.Name,
-		"period": period,
-		"bars":   allBars,
-	})
-	return string(b), nil
+	return finalizeKlineOutput(symbol, payload.Data.Name, period, allBars, count), nil
 }
 
 func avgClose(bars []klineBar) float64 {
@@ -643,7 +1140,107 @@ func avgClose(bars []klineBar) float64 {
 	return sum / float64(len(bars))
 }
 
+type flowRow struct {
+	Date       string  `json:"date"`
+	MainNet    float64 `json:"mainNet"`
+	SmallNet   float64 `json:"smallNet"`
+	MediumNet  float64 `json:"mediumNet"`
+	LargeNet   float64 `json:"largeNet"`
+	SuperLarge float64 `json:"superLargeNet"`
+}
+
+func toCNCanonicalCode(sym string) (string, bool) {
+	s := strings.TrimSpace(sym)
+	lower := strings.ToLower(s)
+	switch {
+	case strings.HasPrefix(lower, "sh"), strings.HasPrefix(lower, "sz"), strings.HasPrefix(lower, "bj"):
+		code := s[2:]
+		if len(code) == 6 && isDigitsOnly(code) {
+			return lower[:2] + code, true
+		}
+	default:
+		if len(s) == 6 && isDigitsOnly(s) {
+			if strings.HasPrefix(s, "6") || strings.HasPrefix(s, "5") {
+				return "sh" + s, true
+			}
+			if strings.HasPrefix(s, "8") || strings.HasPrefix(s, "4") || strings.HasPrefix(s, "92") {
+				return "bj" + s, true
+			}
+			return "sz" + s, true
+		}
+	}
+	return "", false
+}
+
 func execGetFundFlow(ctx context.Context, symbol string) (string, error) {
+	if _, err := symbolToEastmoneySecID(symbol); err != nil {
+		return "", err
+	}
+	// Primary: Sina MoneyFlow historical daily fund flow (avoids push2his WAF EOF drops).
+	if out, err := execGetFundFlowSina(ctx, symbol); err == nil {
+		return out, nil
+	} else {
+		// Fallback: Eastmoney push2his fflow.
+		if fbOut, fbErr := execGetFundFlowEastmoney(ctx, symbol); fbErr == nil {
+			return fbOut, nil
+		}
+		return "", err
+	}
+}
+
+func execGetFundFlowSina(ctx context.Context, symbol string) (string, error) {
+	cnCode, ok := toCNCanonicalCode(symbol)
+	if !ok {
+		return "", fmt.Errorf("资金流向仅支持 A 股代码: %s", symbol)
+	}
+	endpoint := fmt.Sprintf(
+		"https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_qsfx_lscjfb?page=1&num=10&sort=opendate&asc=0&daima=%s",
+		url.QueryEscape(cnCode),
+	)
+	body, err := httpGetBytes(ctx, endpoint, map[string]string{
+		"Referer": "https://finance.sina.com.cn/",
+	})
+	if err != nil {
+		return "", err
+	}
+	var rawRows []struct {
+		OpenDate string `json:"opendate"`
+		R0Net    string `json:"r0_net"`
+		R1Net    string `json:"r1_net"`
+		R2Net    string `json:"r2_net"`
+		R3Net    string `json:"r3_net"`
+	}
+	if err := json.Unmarshal(body, &rawRows); err != nil {
+		return "", err
+	}
+	if len(rawRows) == 0 {
+		return "", fmt.Errorf("新浪资金流向返回空数据: %s", symbol)
+	}
+	rows := make([]flowRow, 0, len(rawRows))
+	for i := len(rawRows) - 1; i >= 0; i-- {
+		r := rawRows[i]
+		superN := round2(toFloat(r.R0Net))
+		largeN := round2(toFloat(r.R1Net))
+		medN := round2(toFloat(r.R2Net))
+		smallN := round2(toFloat(r.R3Net))
+		rows = append(rows, flowRow{
+			Date:       r.OpenDate,
+			MainNet:    round2(superN + largeN),
+			SmallNet:   smallN,
+			MediumNet:  medN,
+			LargeNet:   largeN,
+			SuperLarge: superN,
+		})
+	}
+	b, _ := json.Marshal(map[string]any{
+		"symbol": symbol,
+		"unit":   "元",
+		"days":   rows,
+	})
+	return string(b), nil
+}
+
+func execGetFundFlowEastmoney(ctx context.Context, symbol string) (string, error) {
 	secid, err := symbolToEastmoneySecID(symbol)
 	if err != nil {
 		return "", err
@@ -666,14 +1263,6 @@ func execGetFundFlow(ctx context.Context, symbol string) (string, error) {
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return "", err
-	}
-	type flowRow struct {
-		Date       string  `json:"date"`
-		MainNet    float64 `json:"mainNet"`
-		SmallNet   float64 `json:"smallNet"`
-		MediumNet  float64 `json:"mediumNet"`
-		LargeNet   float64 `json:"largeNet"`
-		SuperLarge float64 `json:"superLargeNet"`
 	}
 	rows := make([]flowRow, 0, len(payload.Data.Klines))
 	for _, line := range payload.Data.Klines {
@@ -1024,17 +1613,89 @@ func execGetSectorRank(ctx context.Context, kind, order string, limit int) (stri
 	if limit > 20 {
 		limit = 20
 	}
-	fs := "m:90+t:2+f:!50"
 	kindNorm := "industry"
 	if strings.EqualFold(kind, "concept") {
-		fs = "m:90+t:3+f:!50"
 		kindNorm = "concept"
 	}
-	po := "1"
 	orderNorm := "top"
 	if strings.EqualFold(order, "bottom") {
-		po = "0"
 		orderNorm = "bottom"
+	}
+	// Primary: Sina MoneyFlow sector rank (pure UTF-8 JSON, avoids push2 WAF EOF drops).
+	if out, err := execGetSectorRankSina(ctx, kindNorm, orderNorm, limit); err == nil {
+		return out, nil
+	} else {
+		// Fallback: Eastmoney push2 clist.
+		if fbOut, fbErr := execGetSectorRankEastmoney(ctx, kindNorm, orderNorm, limit); fbErr == nil {
+			return fbOut, nil
+		}
+		return "", err
+	}
+}
+
+func execGetSectorRankSina(ctx context.Context, kind, order string, limit int) (string, error) {
+	fenlei := "0"
+	if kind == "concept" {
+		fenlei = "1"
+	}
+	asc := "0"
+	if order == "bottom" {
+		asc = "1"
+	}
+	endpoint := fmt.Sprintf(
+		"https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_bkzj_bk?page=1&num=%d&sort=avg_changeratio&asc=%s&fenlei=%s",
+		limit, asc, fenlei,
+	)
+	body, err := httpGetBytes(ctx, endpoint, map[string]string{
+		"Referer": "https://finance.sina.com.cn/",
+	})
+	if err != nil {
+		return "", err
+	}
+	var rawRows []struct {
+		Category       string `json:"category"`
+		Name           string `json:"name"`
+		AvgChangeRatio string `json:"avg_changeratio"`
+		NetAmount      string `json:"netamount"`
+		RatioAmount    string `json:"ratioamount"`
+		TSName         string `json:"ts_name"`
+		TSChangeRatio  string `json:"ts_changeratio"`
+	}
+	if err := json.Unmarshal(body, &rawRows); err != nil {
+		return "", err
+	}
+	if len(rawRows) == 0 {
+		return "", errors.New("新浪板块排行返回空数据")
+	}
+	rows := make([]sectorRankOut, 0, len(rawRows))
+	for _, r := range rawRows {
+		rows = append(rows, sectorRankOut{
+			Code:               r.Category,
+			Name:               r.Name,
+			ChangePercent:      round2(toFloat(r.AvgChangeRatio) * 100),
+			MainNetInflow:      round2(toFloat(r.NetAmount)),
+			MainNetRatioPct:    round2(toFloat(r.RatioAmount) * 100),
+			LeadStock:          r.TSName,
+			LeadStockChangePct: round2(toFloat(r.TSChangeRatio) * 100),
+		})
+	}
+	b, _ := json.Marshal(map[string]any{
+		"kind":    kind,
+		"order":   order,
+		"unit":    "主力净流入单位为元",
+		"sectors": rows,
+	})
+	return string(b), nil
+}
+
+func execGetSectorRankEastmoney(ctx context.Context, kind, order string, limit int) (string, error) {
+	fs := "m:90+t:2+f:!50"
+	if kind == "concept" {
+		fs = "m:90+t:3+f:!50"
+	}
+	po := "1"
+	if order == "bottom" {
+		po = "0"
 	}
 	endpoint := fmt.Sprintf(
 		"https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=%d&po=%s&np=1&fltt=2&invt=2&fid=f3&fs=%s&fields=f12,f14,f2,f3,f62,f184,f128,f136",
@@ -1046,7 +1707,7 @@ func execGetSectorRank(ctx context.Context, kind, order string, limit int) (stri
 	if err != nil {
 		return "", err
 	}
-	return parseSectorRankJSON(kindNorm, orderNorm, body)
+	return parseSectorRankJSON(kind, order, body)
 }
 
 func parseSectorRankJSON(kind, order string, body []byte) (string, error) {
@@ -1109,6 +1770,8 @@ func execGetFundHoldings(ctx context.Context, symbol string) (string, error) {
 
 func parseFundHoldingsJSON(code string, body []byte) (string, error) {
 	var payload struct {
+		ErrCode   int    `json:"ErrCode"`
+		ErrMsg    string `json:"ErrMsg"`
 		Expansion string `json:"Expansion"`
 		Datas     struct {
 			FundStocks []struct {
@@ -1121,6 +1784,13 @@ func parseFundHoldingsJSON(code string, body []byte) (string, error) {
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return "", err
+	}
+	if payload.ErrCode != 0 {
+		msg := strings.TrimSpace(payload.ErrMsg)
+		if msg == "" {
+			msg = fmt.Sprintf("ErrCode %d", payload.ErrCode)
+		}
+		return "", fmt.Errorf("查询基金重仓失败: %s", msg)
 	}
 	holdings := make([]fundHoldingOut, 0, len(payload.Datas.FundStocks))
 	for _, s := range payload.Datas.FundStocks {

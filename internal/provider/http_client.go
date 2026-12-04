@@ -275,9 +275,11 @@ func streamOpenAI(
 			})
 			resStr, toolErr := ExecuteMarketTool(ctx, tc.Name, tc.Arguments)
 			status := "completed"
+			detail := ""
 			if toolErr != nil {
 				status = "failed"
-				resStr = fmt.Sprintf(`{"error":%q}`, toolErr.Error())
+				detail = toolErr.Error()
+				resStr = fmt.Sprintf(`{"error":%q}`, detail)
 			}
 			emit(model.ProviderEvent{
 				Type:       "tool_update",
@@ -286,6 +288,7 @@ func streamOpenAI(
 				ToolTitle:  title,
 				ToolKind:   "market",
 				ToolStatus: status,
+				ToolDetail: detail,
 			})
 			toolMsgs = append(toolMsgs, map[string]any{
 				"role":         "tool",
@@ -481,10 +484,12 @@ func streamAnthropic(
 			resStr, toolErr := ExecuteMarketTool(ctx, tc.Name, tc.Arguments)
 			status := "completed"
 			isError := false
+			detail := ""
 			if toolErr != nil {
 				status = "failed"
 				isError = true
-				resStr = fmt.Sprintf(`{"error":%q}`, toolErr.Error())
+				detail = toolErr.Error()
+				resStr = fmt.Sprintf(`{"error":%q}`, detail)
 			}
 			emit(model.ProviderEvent{
 				Type:       "tool_update",
@@ -493,6 +498,7 @@ func streamAnthropic(
 				ToolTitle:  title,
 				ToolKind:   "market",
 				ToolStatus: status,
+				ToolDetail: detail,
 			})
 			userResultBlocks = append(userResultBlocks, map[string]any{
 				"type":        "tool_result",
@@ -671,9 +677,11 @@ func streamGemini(
 			})
 			resStr, toolErr := ExecuteMarketTool(ctx, tc.Name, tc.Arguments)
 			status := "completed"
+			detail := ""
 			if toolErr != nil {
 				status = "failed"
-				resStr = fmt.Sprintf(`{"error":%q}`, toolErr.Error())
+				detail = toolErr.Error()
+				resStr = fmt.Sprintf(`{"error":%q}`, detail)
 			}
 			emit(model.ProviderEvent{
 				Type:       "tool_update",
@@ -682,6 +690,7 @@ func streamGemini(
 				ToolTitle:  title,
 				ToolKind:   "market",
 				ToolStatus: status,
+				ToolDetail: detail,
 			})
 			var parsedRes map[string]any
 			if json.Unmarshal([]byte(resStr), &parsedRes) != nil {
