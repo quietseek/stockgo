@@ -37,6 +37,15 @@ func (s *WindowService) BindWindow(w *application.WebviewWindow) {
 	s.win = w
 }
 
+// BindTray is a no-op on mobile platforms.
+func (s *WindowService) BindTray(_ *application.SystemTray) {}
+
+// ConfigureDefaults is a no-op on mobile platforms.
+func (s *WindowService) ConfigureDefaults(_ float64, _ string) {}
+
+// Shutdown is a no-op on mobile platforms.
+func (s *WindowService) Shutdown() {}
+
 // GetWindowState returns a static mobile window state.
 func (s *WindowService) GetWindowState() model.WindowState {
 	return model.WindowState{}
@@ -59,6 +68,36 @@ func (s *WindowService) SetSidebarCollapsed(_ bool) model.WindowState {
 
 // SetMiniMode is a no-op on mobile platforms.
 func (s *WindowService) SetMiniMode(_ bool) model.WindowState {
+	return model.WindowState{}
+}
+
+// SetMiniLayout is a no-op on mobile platforms.
+func (s *WindowService) SetMiniLayout(_ bool, _ int) model.WindowState {
+	return model.WindowState{}
+}
+
+// FitMiniHeight is a no-op on mobile platforms.
+func (s *WindowService) FitMiniHeight(_ int, _ bool) model.WindowState {
+	return model.WindowState{}
+}
+
+// SetMiniOpacity is a no-op on mobile platforms.
+func (s *WindowService) SetMiniOpacity(_ float64) model.WindowState {
+	return model.WindowState{}
+}
+
+// SetBossKey is a no-op on mobile platforms.
+func (s *WindowService) SetBossKey(_ string) model.WindowState {
+	return model.WindowState{}
+}
+
+// ToggleBossHide is a no-op on mobile platforms.
+func (s *WindowService) ToggleBossHide() model.WindowState {
+	return model.WindowState{}
+}
+
+// HideToTray is a no-op on mobile platforms.
+func (s *WindowService) HideToTray() model.WindowState {
 	return model.WindowState{}
 }
 

@@ -60,6 +60,7 @@ func main() {
 			Handler: application.AssetFileServerFS(assets),
 		},
 		OnShutdown: func() {
+			windowSvc.Shutdown()
 			providerSvc.Shutdown()
 		},
 		PostShutdown: updateSvc.RelaunchIfRequested,
@@ -76,6 +77,9 @@ func main() {
 	mainWindow := createMainWindow(app)
 
 	windowSvc.BindWindow(mainWindow)
+	setupPlatformTray(app, appIcon, windowSvc)
+	initSettings := portfolioSvc.GetAppState().Settings
+	windowSvc.ConfigureDefaults(initSettings.MiniOpacity, initSettings.BossKey)
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

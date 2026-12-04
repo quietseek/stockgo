@@ -319,42 +319,84 @@ export const backend = {
   // --- Window controls (single-window adaptive desktop) ---
   async getWindowState(): Promise<WindowState> {
     if (!isWailsRuntime()) {
-      return { miniMode: false, alwaysOnTop: false, maximised: false, expanded: false, sidebarCollapsed: false };
+      return { miniMode: false, miniCompact: false, alwaysOnTop: false, maximised: false, expanded: false, sidebarCollapsed: false };
     }
     return (await WindowBinding.GetWindowState()) as unknown as WindowState;
   },
 
   async setExpanded(expanded: boolean, sidebarCollapsed = false): Promise<WindowState> {
     if (!isWailsRuntime()) {
-      return { miniMode: false, alwaysOnTop: false, maximised: false, expanded, sidebarCollapsed: expanded && sidebarCollapsed };
+      return { miniMode: false, miniCompact: false, alwaysOnTop: false, maximised: false, expanded, sidebarCollapsed: expanded && sidebarCollapsed };
     }
     return (await WindowBinding.SetExpanded(expanded, sidebarCollapsed)) as unknown as WindowState;
   },
 
   async syncExpanded(expanded: boolean): Promise<WindowState> {
     if (!isWailsRuntime()) {
-      return { miniMode: false, alwaysOnTop: false, maximised: false, expanded, sidebarCollapsed: false };
+      return { miniMode: false, miniCompact: false, alwaysOnTop: false, maximised: false, expanded, sidebarCollapsed: false };
     }
     return (await WindowBinding.SyncExpanded(expanded)) as unknown as WindowState;
   },
 
   async setSidebarCollapsed(collapsed: boolean): Promise<WindowState> {
     if (!isWailsRuntime()) {
-      return { miniMode: false, alwaysOnTop: false, maximised: false, expanded: true, sidebarCollapsed: collapsed };
+      return { miniMode: false, miniCompact: false, alwaysOnTop: false, maximised: false, expanded: true, sidebarCollapsed: collapsed };
     }
     return (await WindowBinding.SetSidebarCollapsed(collapsed)) as unknown as WindowState;
   },
 
   async setMiniMode(enabled: boolean): Promise<WindowState> {
     if (!isWailsRuntime()) {
-      return { miniMode: enabled, alwaysOnTop: enabled, maximised: false, expanded: false, sidebarCollapsed: false };
+      return { miniMode: enabled, miniCompact: false, alwaysOnTop: enabled, maximised: false, expanded: false, sidebarCollapsed: false };
     }
     return (await WindowBinding.SetMiniMode(enabled)) as unknown as WindowState;
   },
 
+  async setMiniLayout(compact: boolean, preferredHeight = 0): Promise<WindowState> {
+    if (!isWailsRuntime()) {
+      return { miniMode: true, miniCompact: compact, alwaysOnTop: true, maximised: false, expanded: false, sidebarCollapsed: false };
+    }
+    return (await WindowBinding.SetMiniLayout(compact, preferredHeight)) as unknown as WindowState;
+  },
+
+  async fitMiniHeight(preferredHeight: number, force = false): Promise<WindowState> {
+    if (!isWailsRuntime()) {
+      return { miniMode: true, miniCompact: false, miniOpacity: 1, opacitySupported: true, bossKey: 'Alt+Q', alwaysOnTop: true, maximised: false, expanded: false, sidebarCollapsed: false };
+    }
+    return (await WindowBinding.FitMiniHeight(preferredHeight, force)) as unknown as WindowState;
+  },
+
+  async setMiniOpacity(opacity: number): Promise<WindowState> {
+    if (!isWailsRuntime()) {
+      return { miniMode: true, miniCompact: false, miniOpacity: opacity, opacitySupported: true, bossKey: 'Alt+Q', alwaysOnTop: true, maximised: false, expanded: false, sidebarCollapsed: false };
+    }
+    return (await WindowBinding.SetMiniOpacity(opacity)) as unknown as WindowState;
+  },
+
+  async setBossKey(shortcut: string): Promise<WindowState> {
+    if (!isWailsRuntime()) {
+      return { miniMode: false, miniCompact: false, miniOpacity: 1, opacitySupported: true, bossKey: shortcut || 'Alt+Q', alwaysOnTop: false, maximised: false, expanded: false, sidebarCollapsed: false };
+    }
+    return (await WindowBinding.SetBossKey(shortcut)) as unknown as WindowState;
+  },
+
+  async hideToTray(): Promise<WindowState> {
+    if (!isWailsRuntime()) {
+      return { miniMode: true, miniCompact: false, miniOpacity: 1, opacitySupported: true, bossHidden: true, bossKey: 'Alt+Q', alwaysOnTop: true, maximised: false, expanded: false, sidebarCollapsed: false };
+    }
+    return (await WindowBinding.HideToTray()) as unknown as WindowState;
+  },
+
+  async toggleBossHide(): Promise<WindowState> {
+    if (!isWailsRuntime()) {
+      return { miniMode: false, miniCompact: false, miniOpacity: 1, opacitySupported: true, bossHidden: false, bossKey: 'Alt+Q', alwaysOnTop: false, maximised: false, expanded: false, sidebarCollapsed: false };
+    }
+    return (await WindowBinding.ToggleBossHide()) as unknown as WindowState;
+  },
+
   async setAlwaysOnTop(pin: boolean): Promise<WindowState> {
     if (!isWailsRuntime()) {
-      return { miniMode: false, alwaysOnTop: pin, maximised: false, expanded: false, sidebarCollapsed: false };
+      return { miniMode: false, miniCompact: false, alwaysOnTop: pin, maximised: false, expanded: false, sidebarCollapsed: false };
     }
     return (await WindowBinding.SetAlwaysOnTop(pin)) as unknown as WindowState;
   },

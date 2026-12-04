@@ -128,6 +128,11 @@ export function App() {
   const [appState, setAppState] = useState<AppState | null>(null);
   const [windowState, setWindowState] = useState<WindowState>({
     miniMode: false,
+    miniCompact: false,
+    miniOpacity: 1,
+    opacitySupported: true,
+    bossHidden: false,
+    bossKey: 'Alt+Q',
     alwaysOnTop: false,
     maximised: false,
     expanded: false,
@@ -1465,6 +1470,38 @@ export function App() {
     setProviderStatus(st);
   };
 
+  const handleToggleMiniCompact = useCallback(async (nextCompact: boolean, preferredHeight: number) => {
+    const next = await backend.setMiniLayout(nextCompact, preferredHeight);
+    setWindowState(next);
+  }, []);
+
+  const handleFitMiniHeight = useCallback((preferredHeight: number, force = false) => {
+    void backend.fitMiniHeight(preferredHeight, force).then(setWindowState).catch(console.error);
+  }, []);
+
+  const opacitySaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handleChangeMiniOpacity = useCallback(
+    (nextOpacity: number) => {
+      setWindowState((prev) => ({ ...prev, miniOpacity: nextOpacity }));
+      void backend.setMiniOpacity(nextOpacity).then(setWindowState).catch(console.error);
+      if (opacitySaveTimerRef.current) clearTimeout(opacitySaveTimerRef.current);
+      opacitySaveTimerRef.current = setTimeout(() => {
+        void updateSettings({ miniOpacity: nextOpacity });
+      }, 280);
+    },
+    [updateSettings]
+  );
+
+  const handleBossHide = useCallback(() => {
+    void backend.hideToTray().then(setWindowState).catch(console.error);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (opacitySaveTimerRef.current) clearTimeout(opacitySaveTimerRef.current);
+    };
+  }, []);
+
   if (!appState) {
     return (
       <div className="mg-shell" style={{ alignItems: 'center', justifyContent: 'center' }}>
@@ -1475,6 +1512,13 @@ export function App() {
 
   // Mini Floating Always-On-Top Widget (Desktop)
   if (!mobileMode && windowState.miniMode) {
+    const resolvedOpacity =
+      windowState.miniOpacity && windowState.miniOpacity > 0
+        ? windowState.miniOpacity
+        : appState.settings.miniOpacity && appState.settings.miniOpacity > 0
+          ? appState.settings.miniOpacity
+          : 1;
+    const resolvedBossKey = windowState.bossKey || appState.settings.bossKey || 'Alt+Q';
     return (
       <MiniWidgetView
         indices={indices}
@@ -1482,26 +1526,44 @@ export function App() {
         quotes={quotes}
         summary={summary}
         topAlert={triggeredAlerts[0] || null}
+        lastQuoteAt={lastQuoteAt}
         hideAmounts={appState.settings.hideAmounts}
         alwaysOnTop={windowState.alwaysOnTop}
+        compactStrip={Boolean(windowState.miniCompact)}
+        miniOpacity={resolvedOpacity}
+        opacitySupported={windowState.opacitySupported !== false}
+        bossKey={resolvedBossKey}
         refreshing={quotesLoading}
         onToggleHide={() => void updateSettings({ hideAmounts: !appState.settings.hideAmounts })}
         onTogglePin={async () => {
           const next = await backend.setAlwaysOnTop(!windowState.alwaysOnTop);
           setWindowState(next);
         }}
+        onToggleCompact={handleToggleMiniCompact}
+        onFitHeight={handleFitMiniHeight}
+        onChangeOpacity={handleChangeMiniOpacity}
+        onBossHide={handleBossHide}
         onRefresh={refreshQuotes}
-        onExpand={async (sym?: string) => {
+        onExpand={async (sym?: string, targetTab?: 'detail' | 'ai') => {
           if (sym) {
             setSelectedSymbol(sym);
+            setRightTab(targetTab || 'detail');
+            suppressAutoCollapseUntilRef.current = Date.now() + 650;
             await backend.setMiniMode(false);
             const next = await backend.setExpanded(true, false);
             setWindowState(next);
-            setRightTab('detail');
           } else {
             const next = await backend.setMiniMode(false);
             setWindowState(next);
           }
+        }}
+        onAddTransactionFor={async (item) => {
+          setSelectedSymbol(item.symbol);
+          setTxDefaultItem(item);
+          setEditingTx(null);
+          const next = await backend.setMiniMode(false);
+          setWindowState(next);
+          setTxModalOpen(true);
         }}
         onExplainAlertAI={(ev) => void handleExplainAnomalyAI(ev)}
         onMinimise={() => void backend.minimiseWindow()}

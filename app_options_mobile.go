@@ -6,6 +6,8 @@ import (
 	"runtime"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"stockgo/internal/window"
 )
 
 func configurePlatformAppOptions(opts *application.Options) {
@@ -24,3 +26,5 @@ func createMainWindow(app *application.App) *application.WebviewWindow {
 		URL:              "/",
 	})
 }
+
+func setupPlatformTray(_ *application.App, _ []byte, _ *window.WindowService) {}

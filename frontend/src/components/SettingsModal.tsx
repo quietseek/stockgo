@@ -55,6 +55,16 @@ const REFRESH_OPTIONS: SelectOption[] = [
   { value: '60', label: '每 60 秒' },
 ];
 
+const BOSS_KEY_OPTIONS: SelectOption[] = [
+  { value: 'Alt+Q', label: 'Alt + Q', hint: '推荐 · 单手盲按' },
+  { value: 'Alt+X', label: 'Alt + X' },
+  { value: 'Alt+S', label: 'Alt + S' },
+  { value: 'Alt+H', label: 'Alt + H' },
+  { value: 'Ctrl+Alt+H', label: 'Ctrl + Alt + H' },
+  { value: 'Ctrl+Alt+Q', label: 'Ctrl + Alt + Q' },
+  { value: 'off', label: '关闭全局老板键', hint: '仅保留托盘点击' },
+];
+
 const CLOUD_KIND_OPTIONS: SelectOption[] = [
   { value: 'openai', label: 'OpenAI 兼容 API', hint: 'GPT / DeepSeek / Kimi / Ollama' },
   { value: 'anthropic', label: 'Anthropic API', hint: 'Claude Messages' },
@@ -754,6 +764,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             {!mobile && (
               <>
+                <div className="mg-setting-row">
+                  <div className="mg-setting-label">
+                    <strong>全局老板键</strong>
+                    <span className="mg-setting-desc">后台任意界面一键隐藏或恢复窗口，也可点击系统托盘图标</span>
+                  </div>
+                  <div style={{ width: 176 }}>
+                    <Select
+                      value={draft.bossKey || 'Alt+Q'}
+                      options={BOSS_KEY_OPTIONS}
+                      onChange={(val) => {
+                        commit((p) => ({ ...p, bossKey: val }), true);
+                        void backend.setBossKey(val).catch(console.error);
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="mg-setting-row">
+                  <div className="mg-setting-label">
+                    <strong>迷你窗透明度</strong>
+                    <span className="mg-setting-desc">仅作用于迷你浮窗与悬浮条模式，主窗口保持 100%</span>
+                  </div>
+                  <div className="mg-opacity-setting">
+                    <input
+                      type="range"
+                      min={35}
+                      max={100}
+                      step={5}
+                      value={Math.round(((draft.miniOpacity && draft.miniOpacity > 0 ? draft.miniOpacity : 1) * 100))}
+                      onChange={(e) => {
+                        const next = Number(e.target.value) / 100;
+                        commit((p) => ({ ...p, miniOpacity: next }), false);
+                        void backend.setMiniOpacity(next).catch(console.error);
+                      }}
+                      aria-label="迷你窗透明度"
+                    />
+                    <span className="mg-opacity-setting-val num">
+                      {Math.round(((draft.miniOpacity && draft.miniOpacity > 0 ? draft.miniOpacity : 1) * 100))}%
+                    </span>
+                  </div>
+                </div>
+
                 <div className="mg-setting-row">
                   <div className="mg-setting-label">
                     <strong>自动检查更新</strong>

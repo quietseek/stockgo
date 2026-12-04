@@ -179,6 +179,8 @@ type AppSettings struct {
 	VisionProviderID   string            `json:"visionProviderId"`
 	InvestorProfile    *InvestorProfile  `json:"investorProfile,omitempty"`
 	BriefingSchedule   *BriefingSchedule `json:"briefingSchedule,omitempty"`
+	MiniOpacity        float64           `json:"miniOpacity,omitempty"`
+	BossKey            string            `json:"bossKey,omitempty"`
 }
 
 // BriefingSchedule configures daily morning & market-close AI briefing prompts.
@@ -334,11 +336,16 @@ type ProviderEvent struct {
 
 // WindowState represents the current desktop single-window adaptive & mini-widget state.
 type WindowState struct {
-	MiniMode         bool `json:"miniMode"`
-	AlwaysOnTop      bool `json:"alwaysOnTop"`
-	Maximised        bool `json:"maximised"`
-	Expanded         bool `json:"expanded"`
-	SidebarCollapsed bool `json:"sidebarCollapsed"`
+	MiniMode         bool    `json:"miniMode"`
+	MiniCompact      bool    `json:"miniCompact"`
+	MiniOpacity      float64 `json:"miniOpacity"`
+	OpacitySupported bool    `json:"opacitySupported"`
+	BossHidden       bool    `json:"bossHidden"`
+	BossKey          string  `json:"bossKey"`
+	AlwaysOnTop      bool    `json:"alwaysOnTop"`
+	Maximised        bool    `json:"maximised"`
+	Expanded         bool    `json:"expanded"`
+	SidebarCollapsed bool    `json:"sidebarCollapsed"`
 }
 
 // InspectorOpenPayload carries target symbol, active tab, and optional one-click action

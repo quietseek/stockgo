@@ -215,6 +215,8 @@ export interface AppSettings {
   visionProviderId: string;
   investorProfile?: InvestorProfile;
   briefingSchedule?: BriefingSchedule;
+  miniOpacity?: number;
+  bossKey?: string;
 }
 
 export type InsightScope =
@@ -337,6 +339,11 @@ export interface ProviderEvent {
 
 export interface WindowState {
   miniMode: boolean;
+  miniCompact?: boolean;
+  miniOpacity?: number;
+  opacitySupported?: boolean;
+  bossHidden?: boolean;
+  bossKey?: string;
   alwaysOnTop: boolean;
   maximised: boolean;
   expanded: boolean;
