@@ -2,6 +2,37 @@
 
 每个版本发布时，GitHub Release 的说明取自本文件对应版本的小节，按「修复问题、新增功能、优化改进、下载地址」组织，没有内容的小节不写。发版前请先在这里补充内容。
 
+## v0.3.2
+
+<!-- 亮点：Android 应用内一键覆盖升级、移动端系统返回导航栈、修复公募基金涨跌幅与今日盈亏计算及 ETF/基金搜索分类 -->
+
+### 修复问题
+
+- **修复公募基金涨跌幅与今日盈亏计算错误**：修正腾讯 `v_jj` 基金行情中涨跌幅字段的解析方式，按当日净值与真实涨跌幅反推昨日净值，解决基金当日涨跌幅与今日盈亏异常的问题。
+- **优化场内 ETF 与场外基金搜索分类**：区分沪深北交所场内 ETF/LOF 与场外公募基金（`jj`），避免搜索结果将场内 ETF 误归类为场外基金。
+
+### 新增功能
+
+- **支持 Android 应用内在线更新**：Android (`arm64`) 端现支持在「设置 → 关于」中直接下载新版 APK，按需引导授予安装未知来源应用权限，并通过 `FileProvider` 拉起系统安装器完成覆盖升级。
+- **移动端系统返回导航栈**：接入 Android 返回键 / 边缘返回手势分发机制，按层级依次关闭底部选项抽屉、弹窗、设置二级页与标的详情/分析视图。
+
+### 优化改进
+
+- **更新日志 Markdown 渲染与移动端界面细节打磨**：关于页更新说明改为 Markdown 渲染并自动清理注释内容，同步优化移动端按钮、图表与分析面板排版，并在版本号校验脚本中新增 Android `versionCode` 校验。
+- **完善项目文档**：全面更新 `README.md`，补充多端自适应形态、专业盘面图表、统一 AI 供应商、移动端原生构建与本地加密存储说明。
+
+### 下载地址
+
+| 系统 | 安装包 |
+| --- | --- |
+| macOS（Apple 芯片与 Intel 通用） | [StockGo-0.3.2-mac-universal.dmg](https://github.com/quietseek/stockgo/releases/download/v0.3.2/StockGo-0.3.2-mac-universal.dmg) |
+| Windows 10 / 11 | [StockGo-0.3.2-win-x64-setup.exe](https://github.com/quietseek/stockgo/releases/download/v0.3.2/StockGo-0.3.2-win-x64-setup.exe) |
+| Linux（Debian / Ubuntu） | [StockGo-0.3.2-linux-amd64.deb](https://github.com/quietseek/stockgo/releases/download/v0.3.2/StockGo-0.3.2-linux-amd64.deb) |
+| Android（ARM64 正式签名安装包） | [StockGo-0.3.2-android-arm64.apk](https://github.com/quietseek/stockgo/releases/download/v0.3.2/StockGo-0.3.2-android-arm64.apk) |
+| iOS（Simulator 测试包） | [StockGo-0.3.2-ios-simulator.app.zip](https://github.com/quietseek/stockgo/releases/download/v0.3.2/StockGo-0.3.2-ios-simulator.app.zip) |
+
+> Windows 需要 WebView2 运行时；Linux 需要 GTK 4 与 WebKitGTK 6.0；Android 支持从 `v0.3.0`（正式签名版）起直接覆盖升级，并支持在本版本及之后通过应用内在线更新一键升级。
+
 ## v0.3.1
 
 <!-- 亮点：Android 固定正式签名无缝覆盖升级、标的详情页移动端首屏优化与按钮比例收敛、移动端零 ACP 干扰 -->
