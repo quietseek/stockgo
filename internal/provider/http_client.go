@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -923,6 +924,222 @@ func testHTTPProvider(ctx context.Context, profile model.ProviderProfile) (strin
 	default:
 		return "", fmt.Errorf("不支持的 Provider 类型: %s", profile.Kind)
 	}
+}
+
+func listHTTPModels(ctx context.Context, profile model.ProviderProfile) ([]model.ProviderModel, error) {
+	baseURL := effectiveBaseURL(profile)
+
+	switch profile.Kind {
+	case model.ProviderOpenAI:
+		endpoint := baseURL + "/models"
+		if strings.HasSuffix(baseURL, "/chat/completions") {
+			endpoint = strings.TrimSuffix(baseURL, "/chat/completions") + "/models"
+		} else if strings.HasSuffix(baseURL, "/models") {
+			endpoint = baseURL
+		}
+		raw, err := doJSONGet(ctx, endpoint, map[string]string{
+			"Authorization": bearerOrEmpty(profile.APIKey),
+		})
+		if err != nil {
+			return nil, err
+		}
+		var out struct {
+			Data []struct {
+				ID          string `json:"id"`
+				Name        string `json:"name"`
+				DisplayName string `json:"display_name"`
+				OwnedBy     string `json:"owned_by"`
+			} `json:"data"`
+			Models []struct {
+				ID          string `json:"id"`
+				Name        string `json:"name"`
+				DisplayName string `json:"displayName"`
+				OwnedBy     string `json:"owned_by"`
+			} `json:"models"`
+		}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return nil, fmt.Errorf("解析模型列表失败: %w", err)
+		}
+		items := make([]model.ProviderModel, 0, len(out.Data)+len(out.Models))
+		for _, m := range out.Data {
+			id := strings.TrimSpace(m.ID)
+			if id == "" {
+				id = strings.TrimSpace(m.Name)
+			}
+			items = append(items, model.ProviderModel{
+				ID:          id,
+				DisplayName: strings.TrimSpace(m.DisplayName),
+				OwnedBy:     strings.TrimSpace(m.OwnedBy),
+			})
+		}
+		for _, m := range out.Models {
+			id := strings.TrimSpace(m.ID)
+			if id == "" {
+				id = strings.TrimSpace(m.Name)
+			}
+			items = append(items, model.ProviderModel{
+				ID:          id,
+				DisplayName: strings.TrimSpace(m.DisplayName),
+				OwnedBy:     strings.TrimSpace(m.OwnedBy),
+			})
+		}
+		return finalizeProviderModels(items)
+
+	case model.ProviderAnthropic:
+		endpoint := baseURL + "/v1/models?limit=100"
+		if strings.HasSuffix(baseURL, "/v1") {
+			endpoint = baseURL + "/models?limit=100"
+		} else if strings.HasSuffix(baseURL, "/messages") {
+			endpoint = strings.TrimSuffix(baseURL, "/messages") + "/models?limit=100"
+		} else if strings.HasSuffix(baseURL, "/models") {
+			endpoint = baseURL + "?limit=100"
+		}
+		raw, err := doJSONGet(ctx, endpoint, map[string]string{
+			"anthropic-version": "2023-06-01",
+			"x-api-key":         strings.TrimSpace(profile.APIKey),
+		})
+		if err != nil {
+			return nil, err
+		}
+		var out struct {
+			Data []struct {
+				ID          string `json:"id"`
+				DisplayName string `json:"display_name"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return nil, fmt.Errorf("解析模型列表失败: %w", err)
+		}
+		items := make([]model.ProviderModel, 0, len(out.Data))
+		for _, m := range out.Data {
+			items = append(items, model.ProviderModel{
+				ID:          strings.TrimSpace(m.ID),
+				DisplayName: strings.TrimSpace(m.DisplayName),
+			})
+		}
+		return finalizeProviderModels(items)
+
+	case model.ProviderGemini:
+		endpoint := baseURL + "/v1beta/models?pageSize=100"
+		if strings.Contains(baseURL, "/v1beta") {
+			endpoint = baseURL + "/models?pageSize=100"
+		}
+		raw, err := doJSONGet(ctx, endpoint, map[string]string{
+			"x-goog-api-key": strings.TrimSpace(profile.APIKey),
+		})
+		if err != nil {
+			return nil, err
+		}
+		var out struct {
+			Models []struct {
+				Name                       string   `json:"name"`
+				DisplayName                string   `json:"displayName"`
+				SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
+			} `json:"models"`
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return nil, fmt.Errorf("解析模型列表失败: %w", err)
+		}
+		items := make([]model.ProviderModel, 0, len(out.Models)+len(out.Data))
+		for _, m := range out.Models {
+			if len(m.SupportedGenerationMethods) > 0 && !containsString(m.SupportedGenerationMethods, "generateContent") {
+				continue
+			}
+			id := strings.TrimPrefix(strings.TrimSpace(m.Name), "models/")
+			items = append(items, model.ProviderModel{
+				ID:          id,
+				DisplayName: strings.TrimSpace(m.DisplayName),
+			})
+		}
+		if len(items) == 0 {
+			for _, m := range out.Data {
+				items = append(items, model.ProviderModel{
+					ID: strings.TrimSpace(m.ID),
+				})
+			}
+		}
+		return finalizeProviderModels(items)
+
+	default:
+		return nil, fmt.Errorf("不支持的 Provider 类型: %s", profile.Kind)
+	}
+}
+
+func finalizeProviderModels(raw []model.ProviderModel) ([]model.ProviderModel, error) {
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]model.ProviderModel, 0, len(raw))
+	for _, item := range raw {
+		id := strings.TrimSpace(item.ID)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		displayName := strings.TrimSpace(item.DisplayName)
+		if strings.EqualFold(displayName, id) {
+			displayName = ""
+		}
+		out = append(out, model.ProviderModel{
+			ID:          id,
+			DisplayName: displayName,
+			OwnedBy:     strings.TrimSpace(item.OwnedBy),
+		})
+	}
+	if len(out) == 0 {
+		return nil, errors.New("接口未返回可用模型，请手动输入模型名称")
+	}
+	sort.Slice(out, func(i, j int) bool {
+		li, lj := strings.ToLower(out[i].ID), strings.ToLower(out[j].ID)
+		if li != lj {
+			return li < lj
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+func containsString(list []string, target string) bool {
+	for _, item := range list {
+		if item == target {
+			return true
+		}
+	}
+	return false
+}
+
+func doJSONGet(ctx context.Context, endpoint string, headers map[string]string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	for k, v := range headers {
+		if v != "" {
+			req.Header.Set(k, v)
+		}
+	}
+	resp, err := llmHTTPClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 400 {
+		msg := strings.TrimSpace(string(raw))
+		if len(msg) > 400 {
+			msg = msg[:400] + "…"
+		}
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, msg)
+	}
+	return raw, nil
 }
 
 func doJSONPost(ctx context.Context, endpoint string, body any, headers map[string]string) ([]byte, error) {

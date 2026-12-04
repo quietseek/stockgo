@@ -21,12 +21,14 @@ import {
   type AppSettings,
   type DetectedEnvironment,
   type ProviderKind,
+  type ProviderModel,
   type ProviderProfile,
   type ProviderStatus,
 } from '../types/domain';
 import { backend, isMobilePlatform } from '../services/wailsBridge';
 import { BACK_PRIORITY, useBackHandler } from '../utils/mobileBack';
 import { Select, type SelectOption } from './ui/Select';
+import { ModelCombobox } from './ui/ModelCombobox';
 import { SegmentedControl } from './ui/SegmentedControl';
 import { DialogSheet } from './ui/DialogSheet';
 import { AboutContent, type UpdateState } from './AboutDialog';
@@ -61,6 +63,16 @@ const HTTP_PRESETS: { label: string; kind: ProviderKind; baseUrl: string; model:
   { label: 'Claude', kind: 'anthropic', baseUrl: 'https://api.anthropic.com', model: 'claude-sonnet-4-20250514', vision: true },
   { label: 'Gemini', kind: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com', model: 'gemini-2.5-flash', vision: true },
 ];
+
+function providerModelCacheKey(p: ProviderProfile): string {
+  return `${p.kind}|${(p.baseUrl || '').trim()}|${(p.apiKey || '').trim()}`;
+}
+
+function modelPlaceholderForKind(kind: ProviderKind): string {
+  if (kind === 'anthropic') return 'claude-sonnet-4-20250514';
+  if (kind === 'gemini') return 'gemini-2.5-flash';
+  return 'gpt-4o-mini';
+}
 
 function fullCommandText(p: ProviderProfile): string {
   const base = (p.command || '').trim();
@@ -164,12 +176,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [expandedCardId, setExpandedCardId] = useState<string | null>(null);
   const [connectingId, setConnectingId] = useState<string | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
+  const [modelCache, setModelCache] = useState<
+    Record<string, { key: string; models: ProviderModel[]; error?: string }>
+  >({});
+  const [fetchingModelsMap, setFetchingModelsMap] = useState<Record<string, boolean>>({});
+  const [modelPickerSignal, setModelPickerSignal] = useState<Record<string, number>>({});
   const [fxBusy, setFxBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; isError?: boolean } | null>(null);
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestDraftRef = useRef<AppSettings>(settings);
   const lastSavedJsonRef = useRef<string>(JSON.stringify(settings));
+  const modelFetchSeqRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
     setTab(initialTab);
@@ -434,6 +452,49 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setNotice({ text: err instanceof Error ? err.message : '连接测试失败', isError: true });
     } finally {
       setTestingId(null);
+    }
+  };
+
+  const handleFetchModels = async (profile: ProviderProfile, options?: { openPicker?: boolean }) => {
+    const cacheKey = providerModelCacheKey(profile);
+    const seq = (modelFetchSeqRef.current[profile.id] || 0) + 1;
+    modelFetchSeqRef.current[profile.id] = seq;
+
+    if (options?.openPicker) {
+      setModelPickerSignal((prev) => ({ ...prev, [profile.id]: (prev[profile.id] || 0) + 1 }));
+    }
+
+    setFetchingModelsMap((prev) => ({ ...prev, [profile.id]: true }));
+    setModelCache((prev) => {
+      const existing = prev[profile.id];
+      if (existing && existing.key === cacheKey && existing.error) {
+        return { ...prev, [profile.id]: { ...existing, error: undefined } };
+      }
+      return prev;
+    });
+
+    try {
+      const models = await backend.listProviderModels(profile);
+      if (modelFetchSeqRef.current[profile.id] !== seq) return;
+      setModelCache((prev) => ({
+        ...prev,
+        [profile.id]: { key: cacheKey, models },
+      }));
+    } catch (err) {
+      if (modelFetchSeqRef.current[profile.id] !== seq) return;
+      const msg = err instanceof Error ? err.message : '获取模型列表失败';
+      setModelCache((prev) => {
+        const existing = prev[profile.id];
+        const keptModels = existing && existing.key === cacheKey ? existing.models : [];
+        return {
+          ...prev,
+          [profile.id]: { key: cacheKey, models: keptModels, error: msg },
+        };
+      });
+    } finally {
+      if (modelFetchSeqRef.current[profile.id] === seq) {
+        setFetchingModelsMap((prev) => ({ ...prev, [profile.id]: false }));
+      }
     }
   };
 
@@ -880,6 +941,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   const expanded = expandedCardId === p.id;
                   const isActive = p.id === draft.activeProviderId;
                   const isTesting = testingId === p.id;
+                  const cacheKey = providerModelCacheKey(p);
+                  const cachedEntry = modelCache[p.id];
+                  const hasValidCache = Boolean(cachedEntry && cachedEntry.key === cacheKey);
+                  const fetchedModels = hasValidCache ? cachedEntry.models : [];
+                  const fetchModelsError = hasValidCache ? cachedEntry.error : undefined;
+                  const isFetchingModels = Boolean(fetchingModelsMap[p.id]);
 
                   return (
                     <div key={p.id} className={`mg-int-card ${expanded ? 'is-open' : ''}`}>
@@ -962,15 +1029,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 onChange={(e) => updateCloudProfile(p.id, { apiKey: e.target.value.trim() })}
                               />
                             </label>
-                            <label className="form-field">
-                              <span>模型</span>
-                              <input
-                                className="input mono"
+                            <div className="form-field">
+                              <div className="mg-model-field-head">
+                                <span>模型</span>
+                                <button
+                                  type="button"
+                                  className="mg-model-fetch-btn"
+                                  disabled={isFetchingModels}
+                                  onClick={() => void handleFetchModels(p, { openPicker: true })}
+                                >
+                                  <RefreshCw size={11} className={isFetchingModels ? 'spin' : ''} />
+                                  <span>
+                                    {isFetchingModels
+                                      ? '获取中…'
+                                      : fetchedModels.length > 0
+                                        ? `刷新 (${fetchedModels.length})`
+                                        : '获取模型'}
+                                  </span>
+                                </button>
+                              </div>
+                              <ModelCombobox
                                 value={p.model || ''}
-                                placeholder="gpt-4o-mini"
-                                onChange={(e) => updateCloudProfile(p.id, { model: e.target.value.trim() })}
+                                placeholder={modelPlaceholderForKind(p.kind)}
+                                models={fetchedModels}
+                                fetched={hasValidCache}
+                                loading={isFetchingModels}
+                                error={fetchModelsError}
+                                openSignal={modelPickerSignal[p.id] || 0}
+                                onChange={(model, immediate) =>
+                                  updateCloudProfile(p.id, { model }, Boolean(immediate))
+                                }
+                                onFetch={() => handleFetchModels(p)}
                               />
-                            </label>
+                            </div>
                           </div>
 
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'center' }}>

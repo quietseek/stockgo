@@ -196,3 +196,121 @@ func TestExtractPortfolioFromImage_OpenAI(t *testing.T) {
 		t.Fatalf("unexpected image result: %+v", res)
 	}
 }
+
+func TestListModels_OpenAI(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("expected GET, got %s", r.Method)
+		}
+		if r.URL.Path != "/v1/models" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer sk-list" {
+			t.Errorf("unexpected auth header: %s", got)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "gpt-4o", "owned_by": "openai"},
+				{"id": "deepseek-v4.1-flash", "owned_by": "deepseek"},
+				{"id": "gpt-4o", "owned_by": "openai"},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	svc := NewProviderService(nil)
+	models, err := svc.ListModels(model.ProviderProfile{
+		Kind:    model.ProviderOpenAI,
+		BaseURL: srv.URL + "/v1",
+		APIKey:  "sk-list",
+	})
+	if err != nil {
+		t.Fatalf("ListModels OpenAI failed: %v", err)
+	}
+	if len(models) != 2 || models[0].ID != "deepseek-v4.1-flash" || models[1].ID != "gpt-4o" {
+		t.Fatalf("unexpected models: %+v", models)
+	}
+}
+
+func TestListModels_Anthropic(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		if got := r.Header.Get("x-api-key"); got != "ant-list" {
+			t.Errorf("unexpected api key header: %s", got)
+		}
+		if got := r.Header.Get("anthropic-version"); got != "2023-06-01" {
+			t.Errorf("unexpected anthropic-version: %s", got)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "claude-sonnet-4-20250514", "display_name": "Claude Sonnet 4"},
+				{"id": "claude-3-5-haiku-20241022", "display_name": "Claude 3.5 Haiku"},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	svc := NewProviderService(nil)
+	models, err := svc.ListModels(model.ProviderProfile{
+		Kind:    model.ProviderAnthropic,
+		BaseURL: srv.URL,
+		APIKey:  "ant-list",
+	})
+	if err != nil {
+		t.Fatalf("ListModels Anthropic failed: %v", err)
+	}
+	if len(models) != 2 || models[0].ID != "claude-3-5-haiku-20241022" || models[1].DisplayName != "Claude Sonnet 4" {
+		t.Fatalf("unexpected anthropic models: %+v", models)
+	}
+}
+
+func TestListModels_Gemini(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1beta/models" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		if got := r.Header.Get("x-goog-api-key"); got != "gem-list" {
+			t.Errorf("unexpected gemini key: %s", got)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"models": []map[string]any{
+				{
+					"name":                       "models/gemini-2.5-flash",
+					"displayName":                "Gemini 2.5 Flash",
+					"supportedGenerationMethods": []string{"generateContent", "countTokens"},
+				},
+				{
+					"name":                       "models/text-embedding-004",
+					"displayName":                "Text Embedding",
+					"supportedGenerationMethods": []string{"embedContent"},
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	svc := NewProviderService(nil)
+	models, err := svc.ListModels(model.ProviderProfile{
+		Kind:    model.ProviderGemini,
+		BaseURL: srv.URL,
+		APIKey:  "gem-list",
+	})
+	if err != nil {
+		t.Fatalf("ListModels Gemini failed: %v", err)
+	}
+	if len(models) != 1 || models[0].ID != "gemini-2.5-flash" || models[0].DisplayName != "Gemini 2.5 Flash" {
+		t.Fatalf("unexpected gemini models: %+v", models)
+	}
+}
+
+func TestListModels_Validation(t *testing.T) {
+	svc := NewProviderService(nil)
+	if _, err := svc.ListModels(model.ProviderProfile{Kind: model.ProviderOpenAI, BaseURL: "https://api.openai.com/v1"}); err == nil {
+		t.Fatalf("expected error when api key is empty for remote url")
+	}
+	if _, err := svc.ListModels(model.ProviderProfile{Kind: model.ProviderACP}); err == nil {
+		t.Fatalf("expected error for ACP provider")
+	}
+}

@@ -384,6 +384,22 @@ func (s *ProviderService) TestProvider(profile model.ProviderProfile) (string, e
 	return testHTTPProvider(ctx, profile)
 }
 
+// ListModels fetches available model IDs from a cloud HTTP Provider's model list endpoint.
+func (s *ProviderService) ListModels(profile model.ProviderProfile) ([]model.ProviderModel, error) {
+	if profile.Kind == "" {
+		profile.Kind = model.ProviderOpenAI
+	}
+	if profile.Kind == model.ProviderACP {
+		return nil, errors.New("本地 ACP Agent 无需拉取云端模型列表")
+	}
+	if strings.TrimSpace(profile.APIKey) == "" && !isLocalBaseURL(profile.BaseURL) {
+		return nil, errors.New("请先填写 API Key")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return listHTTPModels(ctx, profile)
+}
+
 func (s *ProviderService) forwardACPEvent(evt model.ACPEvent) {
 	s.mu.Lock()
 	active := s.active

@@ -228,6 +228,12 @@ export interface ACPEvent {
   status?: ACPStatus | null;
 }
 
+export interface ProviderModel {
+  id: string;
+  displayName?: string;
+  ownedBy?: string;
+}
+
 export interface ProviderStatus {
   providerId: string;
   providerName: string;

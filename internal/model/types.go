@@ -241,6 +241,13 @@ type ACPEvent struct {
 	Status            *ACPStatus            `json:"status,omitempty"`
 }
 
+// ProviderModel describes one selectable model returned by a Provider's model list endpoint.
+type ProviderModel struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"displayName,omitempty"`
+	OwnedBy     string `json:"ownedBy,omitempty"`
+}
+
 // ProviderStatus describes the live state of the active Provider (local ACP or cloud HTTP API).
 type ProviderStatus struct {
 	ProviderID   string       `json:"providerId"`

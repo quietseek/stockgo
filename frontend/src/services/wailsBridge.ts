@@ -25,6 +25,7 @@ import type {
   InsightRecord,
   InstallResult,
   ProviderEvent,
+  ProviderModel,
   ProviderProfile,
   ProviderStatus,
   Transaction,
@@ -425,6 +426,14 @@ export const backend = {
       throw new Error('请在应用内测试 Provider 连接');
     }
     return ProviderBinding.TestProvider(profile as unknown as GoProviderProfile);
+  },
+
+  async listProviderModels(profile: ProviderProfile): Promise<ProviderModel[]> {
+    if (!isWailsRuntime()) {
+      throw new Error('请在应用内获取模型列表');
+    }
+    const res = await ProviderBinding.ListModels(profile as unknown as GoProviderProfile);
+    return (res || []) as unknown as ProviderModel[];
   },
 
   async extractPortfolioFromImage(
