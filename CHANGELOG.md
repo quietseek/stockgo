@@ -2,6 +2,31 @@
 
 每个版本发布时，GitHub Release 的说明取自本文件对应版本的小节，按「修复问题、新增功能、优化改进、下载地址」组织，没有内容的小节不写。发版前请先在这里补充内容。
 
+## v0.4.2
+
+<!-- 亮点：重构 AI 分析页为独立多会话模式，实现前后端会话上下文严格隔离，新任务自动开新对话并支持按会话聚合与恢复历史 -->
+
+### 修复问题
+
+- **修复不同标的与全局分析在同一对话中串台的问题**：后端 `ProviderService` 由单一全局历史改为按 `sessionId` 严格隔离的会话上下文，云端 HTTP 模型与本地 ACP Agent 在切换会话或开启新对话时均不再混入其它标的的历史记录；同步修复「组合复盘」「盘面速报」「标的 PK」「智能选股」等全局分析被错误归属到当前选中股票名下的问题。
+
+### 优化改进
+
+- **分析页独立多会话与顶部会话栏**：新增紧凑顶部会话栏，展示当前会话标签、主题标题、轮数及显眼的「新对话」「历史」入口；深度诊断、组合复盘、盘面速报、行为体检、逻辑回溯、交易前评估、卡片解读、标的 PK、选股点评、策略回测、异动归因、持仓穿透与研报速读等独立任务默认自动开启新会话，手动输入框提问则继续在当前会话中多轮追问。
+- **历史面板升级为按会话聚合与恢复**：历史列表按 `sessionId` 聚合展示完整多轮会话，新增「全部 / 当前标的 / 全局」筛选与空态「最近会话」快捷恢复入口，点击即可加载整段多轮上下文继续追问，并支持按整段会话一键删除（本地持久化分析记录上限提升至 200 条）。
+
+### 下载地址
+
+| 系统 | 安装包 |
+| --- | --- |
+| macOS（Apple 芯片与 Intel 通用） | [StockGo-0.4.2-mac-universal.dmg](https://github.com/quietseek/stockgo/releases/download/v0.4.2/StockGo-0.4.2-mac-universal.dmg) |
+| Windows 10 / 11 | [StockGo-0.4.2-win-x64-setup.exe](https://github.com/quietseek/stockgo/releases/download/v0.4.2/StockGo-0.4.2-win-x64-setup.exe) |
+| Linux（Debian / Ubuntu） | [StockGo-0.4.2-linux-amd64.deb](https://github.com/quietseek/stockgo/releases/download/v0.4.2/StockGo-0.4.2-linux-amd64.deb) |
+| Android（ARM64 正式签名安装包） | [StockGo-0.4.2-android-arm64.apk](https://github.com/quietseek/stockgo/releases/download/v0.4.2/StockGo-0.4.2-android-arm64.apk) |
+| iOS（Simulator 测试包） | [StockGo-0.4.2-ios-simulator.app.zip](https://github.com/quietseek/stockgo/releases/download/v0.4.2/StockGo-0.4.2-ios-simulator.app.zip) |
+
+> Windows 需要 WebView2 运行时；Linux 需要 GTK 4 与 WebKitGTK 6.0；Android 支持从 `v0.3.0`（正式签名版）起直接覆盖升级，也可在「设置 → 关于」中应用内一键在线更新。
+
 ## v0.4.1
 
 <!-- 亮点：修复 AI 行情工具频繁调用失败（EOF 断连）问题，接入腾讯/新浪/东财多源主备兜底与瞬时重试，并支持展开查看工具失败详情 -->
