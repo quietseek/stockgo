@@ -143,6 +143,7 @@ export function buildStockDiagnosisPrompt(params: {
     '3. **技术面关键位**：支撑位、阻力位与均线/MACD/RSI 共振信号',
     '4. **结合我当前持仓成本与投资风格的应对策略**：加仓/持有/分批止盈/风控止损区间建议',
     '5. **核心风险提示**（需警惕的催化或基本面/流动性风险）',
+    '6. **K线画线数据块**：请在回答最后附带一个 ```stockgo-levels 代码块，包含 2~4 个最关键的数值价位 JSON 数组，格式示例：`[{"kind":"support","price":100.5,"label":"MA20支撑"},{"kind":"resistance","price":112,"label":"前高压力"},{"kind":"stop_loss","price":96,"label":"防守止损"},{"kind":"target","price":120,"label":"阶段目标"}]`（`kind` 仅限 `support`/`resistance`/`stop_loss`/`target`，`price` 为纯数字）。',
     mcpAttached
       ? '（提示：当前会话已启用行情/基本面工具，如需补充财务摘要、公告快讯、板块排行、基金重仓或资金流请按需调用。）'
       : '（注意：以上分析仅供参考，不构成具体投资承诺。）'
@@ -385,6 +386,88 @@ export function buildThesisReviewPrompt(params: {
     '2. **关键证伪条件（Invalidation Triggers）**：出现哪 2~3 种基本面或价格信号时，说明买入逻辑已被破坏，应果断退出？',
     '3. **现状对照检查**：当前价格与基本面是否依然支持持有/介入？给出「逻辑完整 / 逻辑削弱 / 逻辑证伪」三选一判定。',
     mcpAttached ? '（建议优先调用财务摘要与近期公告工具进行核验。）' : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export interface CompareStockEntry {
+  item: WatchlistItem;
+  quote?: LiveQuote;
+  position?: PositionMetrics;
+  change20dPct?: number | null;
+  volatility20dPct?: number | null;
+}
+
+export function buildCompareStocksPrompt(params: {
+  entries: CompareStockEntry[];
+  investorProfile?: InvestorProfile | null;
+  mcpAttached: boolean;
+}): string {
+  const { entries, investorProfile, mcpAttached } = params;
+  const profileCtx = formatInvestorProfileContext(investorProfile);
+
+  const rows = entries.map(({ item, quote, position, change20dPct, volatility20dPct }) => {
+    const priceStr = quote ? `${formatPrice(quote.price, item.assetType)} ${quote.currency}` : '--';
+    const dayStr = quote ? formatPercent(quote.changePercent) : '--';
+    const ch20 = change20dPct != null ? formatPercent(change20dPct) : '--';
+    const vol20 = volatility20dPct != null ? `${volatility20dPct.toFixed(1)}%` : '--';
+    const peStr = quote?.pe != null ? quote.pe.toFixed(2) : '--';
+    const pbStr = quote?.pb != null ? quote.pb.toFixed(2) : '--';
+    const capStr = quote?.marketCap != null && quote.marketCap > 0 ? `${quote.marketCap.toFixed(0)}亿` : '--';
+    const posStr = position?.hasPosition
+      ? `持仓 ${position.weightPct.toFixed(1)}% (${formatPercent(position.unrealizedPnlPct)})`
+      : '未持仓';
+    return `| ${item.name}(${item.symbol}) | ${marketLabel(item.market)} | ${priceStr} | ${dayStr} | ${ch20} | ${vol20} | ${peStr} / ${pbStr} | ${capStr} | ${posStr} |`;
+  });
+
+  return [
+    `请对以下 **${entries.length} 只标的** 进行横向 PK 深度对比（${entries.map((e) => e.item.name).join(' vs ')}）：`,
+    '',
+    '### 对比数据矩阵',
+    '| 标的 | 市场 | 现价 | 当日涨跌 | 近20日涨跌 | 20日波动率 | PE / PB | 总市值 | 我的持仓 |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    ...rows,
+    ...(profileCtx ? ['', profileCtx] : []),
+    '',
+    '### 请输出结构化横向对比报告（中文 Markdown）',
+    '1. **多维度 PK 评分表**：从「趋势动能 / 估值性价比 / 基本面质地 / 波动风险」四维打分（1~10 分）并简述理由',
+    '2. **核心差异与相关性**：它们是同赛道替代关系还是互补关系？各自最核心的催化与短板是什么？',
+    '3. **配置与择优建议**：如果只能重仓一只，或者按比例组合配置，结合我的投资风格给出具体排序与配比建议。',
+    mcpAttached
+      ? '（可调用 `get_financial_summary`、`get_fund_flow` 或 `get_fund_holdings` 补充财务与重仓对比。）'
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function buildInlineCardExplainPrompt(params: {
+  item: WatchlistItem;
+  cardTitle: string;
+  snapshotText: string;
+  quote?: LiveQuote;
+  position?: PositionMetrics;
+  investorProfile?: InvestorProfile | null;
+}): string {
+  const { item, cardTitle, snapshotText, quote, position, investorProfile } = params;
+  const profileCtx = formatInvestorProfileContext(investorProfile);
+
+  return [
+    `请对 **${item.name} (${item.symbol})** 的「${cardTitle}」数据进行精炼解读（控制在 4~6 行要点内，直给结论，不写长篇大论）：`,
+    '',
+    quote
+      ? `- 当前价: ${formatPrice(quote.price, item.assetType)} ${quote.currency} (${formatPercent(quote.changePercent)})`
+      : '',
+    position?.hasPosition
+      ? `- 我的持仓成本: ${formatPrice(position.avgCost, item.assetType)}（浮盈亏 ${formatPercent(position.unrealizedPnlPct)}）`
+      : '',
+    '',
+    `### ${cardTitle}快照`,
+    snapshotText,
+    ...(profileCtx ? ['', profileCtx] : []),
+    '',
+    '请直接回答：1) 当前数据反映多空/资金/筹码的什么信号？ 2) 对短线/波段操作有什么直接参考意义？',
   ]
     .filter(Boolean)
     .join('\n');

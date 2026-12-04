@@ -8,10 +8,12 @@ import {
   ChevronDown,
   ChevronRight,
   History,
+  LineChart,
   Loader2,
   Paperclip,
   Settings,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Square,
   SquarePen,
@@ -23,6 +25,7 @@ import type {
   ChatTurn,
   InsightRecord,
   PendingPermission,
+  PriceLevel,
   ProviderProfile,
   ProviderStatus,
   WatchlistItem,
@@ -30,6 +33,12 @@ import type {
 import { isMobilePlatform } from '../services/wailsBridge';
 import { normalizeSymbolKey } from '../utils/format';
 import { BACK_PRIORITY, useBackHandler } from '../utils/mobileBack';
+import {
+  extractPriceLevelsFromMarkdown,
+  PRICE_LEVEL_META,
+  stripPriceLevelsFence,
+} from '../utils/priceLevels';
+import type { QuantToolTab } from './AIQuantToolsModal';
 import { MarkdownContent } from './ui/MarkdownContent';
 
 interface AIInsightPanelProps {
@@ -38,6 +47,7 @@ interface AIInsightPanelProps {
   providerStatus: ProviderStatus;
   providerSwitching: boolean;
   selectedItem: WatchlistItem | null;
+  selectedPrice?: number;
   turns: ChatTurn[];
   pendingPermission: PendingPermission | null;
   savedInsights: InsightRecord[];
@@ -46,6 +56,8 @@ interface AIInsightPanelProps {
   onQuickMarketBriefing: () => void;
   onQuickBehaviorReview: () => void;
   onQuickThesisReview?: () => void;
+  onOpenQuantTools?: (tab: QuantToolTab) => void;
+  onApplyPriceLevels?: (levels: PriceLevel[]) => void;
   onSendMessage: (text: string, includeSelectedContext: boolean) => void;
   onCancelPrompt: () => void;
   onNewSession: () => void;
@@ -174,7 +186,7 @@ const TimelineBlocks: React.FC<{ blocks: AssistantBlock[] }> = ({ blocks }) => (
       }
       return (
         <div key={block.id} className="ai-markdown">
-          <MarkdownContent>{block.text}</MarkdownContent>
+          <MarkdownContent>{stripPriceLevelsFence(block.text)}</MarkdownContent>
         </div>
       );
     })}
@@ -187,6 +199,7 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
   providerStatus,
   providerSwitching,
   selectedItem,
+  selectedPrice,
   turns,
   pendingPermission,
   savedInsights,
@@ -195,6 +208,8 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
   onQuickMarketBriefing,
   onQuickBehaviorReview,
   onQuickThesisReview,
+  onOpenQuantTools,
+  onApplyPriceLevels,
   onSendMessage,
   onCancelPrompt,
   onNewSession,
@@ -415,6 +430,34 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
                     逻辑回溯
                   </button>
                 )}
+                {onOpenQuantTools && (
+                  <>
+                    <button
+                      type="button"
+                      className="mg-pill-btn"
+                      disabled={providerStatus.busy}
+                      onClick={() => onOpenQuantTools('compare')}
+                    >
+                      标的 PK
+                    </button>
+                    <button
+                      type="button"
+                      className="mg-pill-btn"
+                      disabled={providerStatus.busy}
+                      onClick={() => onOpenQuantTools('screener')}
+                    >
+                      智能选股
+                    </button>
+                    <button
+                      type="button"
+                      className="mg-pill-btn"
+                      disabled={providerStatus.busy}
+                      onClick={() => onOpenQuantTools('backtest')}
+                    >
+                      策略回测
+                    </button>
+                  </>
+                )}
               </div>
 
               {providerStatus.lastError && (
@@ -435,30 +478,86 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
             </div>
           ) : (
             <>
-              {turns.map((turn) => (
-                <div key={turn.id} className={`ai-turn is-${turn.role}`}>
-                  {turn.role === 'user' ? (
-                    <div className="ai-user-bubble">{turn.title || turn.content}</div>
-                  ) : (
-                    <div className="ai-assistant-body">
-                      {turn.blocks && turn.blocks.length > 0 ? (
-                        <TimelineBlocks blocks={turn.blocks} />
-                      ) : turn.content ? (
-                        <div className="ai-markdown">
-                          <MarkdownContent>{turn.content}</MarkdownContent>
-                        </div>
-                      ) : turn.streaming ? (
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)' }}>
-                          <Loader2 size={13} className="spin" /> 分析中...
-                        </div>
-                      ) : null}
-                      {turn.error && (
-                        <div style={{ marginTop: 6, fontSize: 12, color: 'var(--up)' }}>{turn.error}</div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))}
+              {turns.map((turn) => {
+                const fullText =
+                  turn.blocks && turn.blocks.length > 0
+                    ? turn.blocks
+                        .filter(
+                          (b): b is Extract<AssistantBlock, { kind: 'text' }> => b.kind === 'text'
+                        )
+                        .map((b) => b.text)
+                        .join('\n')
+                    : turn.content || '';
+                const detectedLevels =
+                  turn.role === 'assistant' && !turn.streaming && selectedItem && onApplyPriceLevels
+                    ? extractPriceLevelsFromMarkdown(fullText, selectedPrice)
+                    : [];
+
+                return (
+                  <div key={turn.id} className={`ai-turn is-${turn.role}`}>
+                    {turn.role === 'user' ? (
+                      <div className="ai-user-bubble">{turn.title || turn.content}</div>
+                    ) : (
+                      <div className="ai-assistant-body">
+                        {turn.blocks && turn.blocks.length > 0 ? (
+                          <TimelineBlocks blocks={turn.blocks} />
+                        ) : turn.content ? (
+                          <div className="ai-markdown">
+                            <MarkdownContent>{stripPriceLevelsFence(turn.content)}</MarkdownContent>
+                          </div>
+                        ) : turn.streaming ? (
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)' }}>
+                            <Loader2 size={13} className="spin" /> 分析中...
+                          </div>
+                        ) : null}
+
+                        {detectedLevels.length > 0 && onApplyPriceLevels && selectedItem && (
+                          <div
+                            className="mg-provider-editor"
+                            style={{ marginTop: 8, padding: '8px 10px', gap: 8 }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 600 }}>
+                                <LineChart size={13} style={{ color: 'var(--accent)' }} />
+                                识别到 {detectedLevels.length} 个关键价位（{selectedItem.name}）
+                              </span>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-primary"
+                                onClick={() => onApplyPriceLevels(detectedLevels)}
+                              >
+                                画到 K 线图
+                              </button>
+                            </div>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                              {detectedLevels.map((lvl) => {
+                                const meta = PRICE_LEVEL_META[lvl.kind] || PRICE_LEVEL_META.support;
+                                return (
+                                  <span
+                                    key={lvl.id}
+                                    className="mg-tag num"
+                                    style={{
+                                      borderColor: meta.color,
+                                      color: meta.color,
+                                      background: 'transparent',
+                                    }}
+                                  >
+                                    {lvl.label || meta.shortLabel} {lvl.price}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {turn.error && (
+                          <div style={{ marginTop: 6, fontSize: 12, color: 'var(--up)' }}>{turn.error}</div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
 
               {pendingPermission && (
                 <div className="mg-provider-editor">
@@ -656,6 +755,17 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
             </div>
 
             <div className="mg-composer-right">
+              {onOpenQuantTools && (
+                <button
+                  type="button"
+                  className="mg-composer-tool-btn"
+                  onClick={() => onOpenQuantTools('compare')}
+                  disabled={providerStatus.busy}
+                  title="AI 投研工具箱（标的 PK / 选股 / 回测）"
+                >
+                  <SlidersHorizontal size={13.5} />
+                </button>
+              )}
               <button
                 type="button"
                 className="mg-composer-tool-btn"

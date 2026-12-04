@@ -15,8 +15,15 @@ import {
   type UTCTimestamp,
 } from 'lightweight-charts';
 import { RotateCcw } from 'lucide-react';
-import type { ChartMode, KlinePoint, TimelinePoint, Transaction } from '../types/domain';
+import type {
+  ChartMode,
+  KlinePoint,
+  PriceLevel,
+  TimelinePoint,
+  Transaction,
+} from '../types/domain';
 import { formatCompactNumber, formatPercent, formatPrice, trendClass } from '../utils/format';
+import { PRICE_LEVEL_META } from '../utils/priceLevels';
 
 export type MainOverlayMode = 'ma' | 'boll' | 'none';
 export type SubIndicatorMode = 'none' | 'macd' | 'kdj' | 'rsi';
@@ -28,12 +35,14 @@ interface StockChartProps {
   prevClose?: number;
   costPrice?: number;
   transactions?: Transaction[];
+  priceLevels?: PriceLevel[];
   assetType?: string;
   loading: boolean;
   overlay?: MainOverlayMode;
   showVolume?: boolean;
   showCostLine?: boolean;
   showTradeMarkers?: boolean;
+  showAILevels?: boolean;
   subIndicator?: SubIndicatorMode;
   height?: number;
 }
@@ -156,12 +165,14 @@ export const StockChart: React.FC<StockChartProps> = ({
   prevClose,
   costPrice,
   transactions = [],
+  priceLevels = [],
   assetType,
   loading,
   overlay = 'ma',
   showVolume = true,
   showCostLine = true,
   showTradeMarkers = true,
+  showAILevels = true,
   subIndicator = 'macd',
   height = 330,
 }) => {
@@ -474,6 +485,21 @@ export const StockChart: React.FC<StockChartProps> = ({
           axisLabelVisible: true,
           title: '持仓成本',
         });
+      }
+
+      if (showAILevels && priceLevels.length > 0) {
+        for (const lvl of priceLevels) {
+          if (!Number.isFinite(lvl.price) || lvl.price <= 0) continue;
+          const meta = PRICE_LEVEL_META[lvl.kind] || PRICE_LEVEL_META.support;
+          candleSeries.createPriceLine({
+            price: lvl.price,
+            color: meta.color,
+            lineWidth: 1,
+            lineStyle: lvl.kind === 'stop_loss' ? LineStyle.Dotted : LineStyle.LargeDashed,
+            axisLabelVisible: true,
+            title: lvl.label || meta.shortLabel,
+          });
+        }
       }
 
       // User Buy/Sell trade markers on daily/weekly/monthly candlesticks
@@ -835,11 +861,13 @@ export const StockChart: React.FC<StockChartProps> = ({
     prevClose,
     costPrice,
     transactions,
+    priceLevels,
     assetType,
     overlay,
     showVolume,
     showCostLine,
     showTradeMarkers,
+    showAILevels,
     subIndicator,
     themeRevision,
   ]);

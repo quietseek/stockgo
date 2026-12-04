@@ -26,6 +26,7 @@ import type {
   InsightScope,
   LiveQuote,
   PendingPermission,
+  PriceLevel,
   ProviderEvent,
   ProviderProfile,
   ProviderStatus,
@@ -50,6 +51,8 @@ import { computeTradeBehaviorReport, type TradeImpactSimulation } from './engine
 import { formatMoney, formatPercent, formatPrice, normalizeSymbolKey } from './utils/format';
 import { BACK_PRIORITY, useBackHandler } from './utils/mobileBack';
 import {
+  buildCompareStocksPrompt,
+  buildInlineCardExplainPrompt,
   buildMarketBriefingPrompt,
   buildPortfolioReviewPrompt,
   buildPreTradeEvaluationPrompt,
@@ -57,7 +60,9 @@ import {
   buildThesisReviewPrompt,
   buildTradeBehaviorPrompt,
   formatInvestorProfileContext,
+  type CompareStockEntry,
 } from './utils/promptBuilder';
+import type { BacktestSummary, ScreenerResultRow } from './services/screenerBacktestService';
 import {
   appendStreamChunk,
   extractTurnMarkdown,
@@ -73,6 +78,7 @@ import { WatchlistTable } from './components/WatchlistTable';
 import { MiniWidgetView } from './components/MiniWidgetView';
 import { StockDetailPanel } from './components/StockDetailPanel';
 import { AIInsightPanel } from './components/AIInsightPanel';
+import { AIQuantToolsModal, type QuantToolTab } from './components/AIQuantToolsModal';
 import { SearchStockModal } from './components/SearchStockModal';
 import { TransactionModal } from './components/TransactionModal';
 import { SettingsModal, SettingsView, type SettingsTab } from './components/SettingsModal';
@@ -163,6 +169,8 @@ export function App() {
   const [txDefaultItem, setTxDefaultItem] = useState<WatchlistItem | null>(null);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [quantModalOpen, setQuantModalOpen] = useState(false);
+  const [quantInitialTab, setQuantInitialTab] = useState<QuantToolTab>('compare');
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('appearance');
   const [mobileSettingsSection, setMobileSettingsSection] = useState<SettingsTab | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
@@ -1048,6 +1056,142 @@ export function App() {
     [appState, openRightPane, quotes, activeProvider, dispatchPrompt]
   );
 
+  const handleApplyPriceLevels = useCallback(
+    async (levels: PriceLevel[]) => {
+      if (!selectedItem) return;
+      const saved = await backend.updateWatchlistItem({
+        ...selectedItem,
+        priceLevels: levels,
+      });
+      setAppState(saved);
+      showToast(`已将 ${levels.length} 个 AI 关键价位同步到 ${selectedItem.name} K 线图`);
+    },
+    [selectedItem, showToast]
+  );
+
+  const handleClearPriceLevels = useCallback(
+    async (item: WatchlistItem) => {
+      const saved = await backend.updateWatchlistItem({
+        ...item,
+        priceLevels: [],
+      });
+      setAppState(saved);
+      showToast(`已清除 ${item.name} 的 AI 价位线`);
+    },
+    [showToast]
+  );
+
+  const handleExplainCardAI = useCallback(
+    async (item: WatchlistItem, cardTitle: string, snapshotText: string) => {
+      if (!appState) return;
+      await openRightPane('ai', item.symbol);
+      const key = normalizeSymbolKey(item.symbol);
+      const prompt = buildInlineCardExplainPrompt({
+        item,
+        cardTitle,
+        snapshotText,
+        quote: quotes[key],
+        position: summary.positions[key],
+        investorProfile: appState.settings.investorProfile,
+      });
+      await dispatchPrompt(`解读 ${item.name} · ${cardTitle}`, prompt, 'stock', item.symbol);
+    },
+    [appState, openRightPane, quotes, summary.positions, dispatchPrompt]
+  );
+
+  const handleRunCompareAI = useCallback(
+    async (items: WatchlistItem[]) => {
+      if (!appState || items.length < 2) return;
+      await openRightPane('ai');
+      const entries: CompareStockEntry[] = await Promise.all(
+        items.map(async (item) => {
+          const key = normalizeSymbolKey(item.symbol);
+          let change20dPct: number | null = null;
+          let volatility20dPct: number | null = null;
+          try {
+            const bars = await fetchKlineData(item.symbol, item.market, 'daily', 'qfq');
+            const recent = bars.slice(-21);
+            if (recent.length >= 2 && recent[0].close > 0) {
+              const first = recent[0].close;
+              const last = recent[recent.length - 1].close;
+              change20dPct = ((last - first) / first) * 100;
+              const rets: number[] = [];
+              for (let i = 1; i < recent.length; i++) {
+                if (recent[i - 1].close > 0) {
+                  rets.push((recent[i].close - recent[i - 1].close) / recent[i - 1].close);
+                }
+              }
+              if (rets.length >= 2) {
+                const mean = rets.reduce((a, b) => a + b, 0) / rets.length;
+                const variance = rets.reduce((a, r) => a + (r - mean) ** 2, 0) / rets.length;
+                volatility20dPct = Math.sqrt(variance) * Math.sqrt(252) * 100;
+              }
+            }
+          } catch {
+            // Optional enrichment
+          }
+          return {
+            item,
+            quote: quotes[key],
+            position: summary.positions[key],
+            change20dPct,
+            volatility20dPct,
+          };
+        })
+      );
+      const prompt = buildCompareStocksPrompt({
+        entries,
+        investorProfile: appState.settings.investorProfile,
+        mcpAttached: Boolean(activeProvider?.enableMarketTools),
+      });
+      const title = `对比 ${items.map((x) => x.name).join(' vs ')}`.slice(0, 40);
+      await dispatchPrompt(title, prompt, 'compare', '');
+    },
+    [appState, openRightPane, quotes, summary.positions, activeProvider, dispatchPrompt]
+  );
+
+  const handleReviewScreenerAI = useCallback(
+    async (queryText: string, rows: ScreenerResultRow[]) => {
+      if (!appState || rows.length === 0) return;
+      await openRightPane('ai');
+      const table = rows.slice(0, 12).map(
+        (r) =>
+          `| ${r.name}(${r.symbol}) | ${formatPrice(r.price)} | ${formatPercent(r.changePercent)} | ${r.pe != null ? r.pe.toFixed(1) : '--'} | ${r.marketCap != null ? `${r.marketCap.toFixed(0)}亿` : '--'} | ${r.turnoverRate != null ? `${r.turnoverRate.toFixed(1)}%` : '--'} |`
+      );
+      const prompt = [
+        `我用选股条件「**${queryText}**」筛选出以下候选标的，请你帮我做一次专业二次精选与排雷：`,
+        '',
+        '| 标的 | 现价 | 涨跌幅 | PE | 总市值 | 换手率 |',
+        '| --- | --- | --- | --- | --- | --- |',
+        ...table,
+        '',
+        '请输出：1) 从估值、动量与风险角度挑出最值得进一步跟踪的 Top 3 并说明理由；2) 指出候选名单中可能存在价值陷阱或高位追涨风险的标的。',
+      ].join('\n');
+      await dispatchPrompt(`选股点评：${queryText.slice(0, 24)}`, prompt, 'screener', '');
+    },
+    [appState, openRightPane, dispatchPrompt]
+  );
+
+  const handleReviewBacktestAI = useCallback(
+    async (item: WatchlistItem, bt: BacktestSummary) => {
+      if (!appState) return;
+      await openRightPane('ai', item.symbol);
+      const prompt = [
+        `我刚在本地对 **${item.name} (${item.symbol})** 执行了轻量策略回测，请你帮我深度复盘其有效性与实盘风险：`,
+        '',
+        `- 策略模型: **${bt.strategyLabel}**`,
+        `- 回测区间: ${bt.startDate} ~ ${bt.endDate}（共 ${bt.barsCount} 根前复权日 K）`,
+        `- 策略总收益率: **${formatPercent(bt.totalReturnPct)}**（同期买入持有基准 ${formatPercent(bt.buyHoldReturnPct)}，超额收益 ${formatPercent(bt.excessReturnPct)}）`,
+        `- 最大回撤: **-${bt.maxDrawdownPct.toFixed(2)}%**`,
+        `- 交易次数: ${bt.tradeCount} 次 | 胜率: ${bt.winRatePct.toFixed(1)}%`,
+        '',
+        '请从：1) 策略在该标的历史行情（趋势/震荡）中的适配度；2) 过拟合、滑点与震荡磨损风险；3) 参数优化或与基本面/止损规则结合的实战改进建议三个维度给出精炼分析。',
+      ].join('\n');
+      await dispatchPrompt(`回测复盘 ${item.name} · ${bt.strategyLabel}`, prompt, 'backtest', item.symbol);
+    },
+    [appState, openRightPane, dispatchPrompt]
+  );
+
   const handleSendChat = useCallback(
     async (text: string, includeSelectedContext: boolean) => {
       const ctx = includeSelectedContext ? buildSelectedContextSummary() : '';
@@ -1226,6 +1370,7 @@ export function App() {
       providerStatus={providerStatus}
       providerSwitching={providerSwitching}
       selectedItem={selectedItem}
+      selectedPrice={selectedQuote?.price}
       turns={activeChatTurns}
       pendingPermission={pendingPermission}
       savedInsights={appState.insights}
@@ -1234,6 +1379,11 @@ export function App() {
       onQuickMarketBriefing={() => void handleQuickMarketBriefing()}
       onQuickBehaviorReview={() => void handleQuickBehaviorReview()}
       onQuickThesisReview={() => void handleQuickThesisReview()}
+      onOpenQuantTools={(tab) => {
+        setQuantInitialTab(tab);
+        setQuantModalOpen(true);
+      }}
+      onApplyPriceLevels={(levels) => void handleApplyPriceLevels(levels)}
       onSendMessage={(text, inc) => void handleSendChat(text, inc)}
       onCancelPrompt={() => void backend.cancelProviderPrompt()}
       onNewSession={() => void handleNewSession()}
@@ -1314,6 +1464,10 @@ export function App() {
         await openRightPane('ai', item.symbol);
         await handleQuickThesisReview();
       }}
+      onClearPriceLevels={handleClearPriceLevels}
+      onExplainCardAI={(item, cardTitle, snapshotText) =>
+        void handleExplainCardAI(item, cardTitle, snapshotText)
+      }
     />
   );
 
@@ -1364,6 +1518,32 @@ export function App() {
         onClose={() => setTxModalOpen(false)}
         onSave={handleSaveTransaction}
         onEvaluateWithAI={(item, tx, sim) => void handleEvaluatePreTrade(item, tx, sim)}
+      />
+
+      <AIQuantToolsModal
+        open={quantModalOpen}
+        initialTab={quantInitialTab}
+        watchlist={appState.watchlist}
+        quotes={quotes}
+        selectedItem={selectedItem}
+        onClose={() => setQuantModalOpen(false)}
+        onRunCompareAI={(items) => void handleRunCompareAI(items)}
+        onAddWatchlistFromScreener={async (row) => {
+          await handleAddWatchlist({
+            symbol: row.symbol,
+            code: row.code,
+            name: row.name,
+            market: row.market,
+            assetType: 'stock',
+            currency: row.market === 'HK' ? 'HKD' : row.market === 'US' ? 'USD' : 'CNY',
+            group: '选股池',
+            note: '',
+            order: appState.watchlist.length,
+            addedAt: new Date().toISOString(),
+          });
+        }}
+        onReviewScreenerAI={(q, rows) => void handleReviewScreenerAI(q, rows)}
+        onReviewBacktestAI={(item, bt) => void handleReviewBacktestAI(item, bt)}
       />
 
       {!mobileMode && (

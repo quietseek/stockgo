@@ -47,6 +47,8 @@ interface StockDetailPanelProps {
   onDiagnoseAI: (item: WatchlistItem) => void;
   onUpdateThesis?: (item: WatchlistItem, thesis: StockThesis) => Promise<void> | void;
   onReviewThesisAI?: (item: WatchlistItem) => void;
+  onClearPriceLevels?: (item: WatchlistItem) => Promise<void> | void;
+  onExplainCardAI?: (item: WatchlistItem, cardTitle: string, snapshotText: string) => void;
 }
 
 const TX_TYPE_LABELS: Record<Transaction['type'], string> = {
@@ -69,7 +71,8 @@ const OrderBookPanel: React.FC<{
   quote: LiveQuote;
   assetType: string;
   largeOrder: LargeOrderInfo | null;
-}> = ({ quote, assetType, largeOrder }) => {
+  onExplainAI?: () => void;
+}> = ({ quote, assetType, largeOrder, onExplainAI }) => {
   const asks = (quote.ask || []).slice(0, 5);
   const bids = (quote.bid || []).slice(0, 5);
   const asksReversed = [...asks].reverse();
@@ -94,12 +97,25 @@ const OrderBookPanel: React.FC<{
     <div className="mg-depth-card">
       <div className="mg-depth-head">
         <span className="mg-card-title">五档盘口</span>
-        {totalBook > 0 && (
-          <span className={`num mg-depth-weibi ${trendClass(weiBi)}`}>
-            委比 {weiBi >= 0 ? '+' : ''}
-            {weiBi.toFixed(1)}%
-          </span>
-        )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          {totalBook > 0 && (
+            <span className={`num mg-depth-weibi ${trendClass(weiBi)}`}>
+              委比 {weiBi >= 0 ? '+' : ''}
+              {weiBi.toFixed(1)}%
+            </span>
+          )}
+          {onExplainAI && (
+            <button
+              type="button"
+              className="mg-icon-btn"
+              style={{ width: 22, height: 22 }}
+              title="AI 解读五档盘口与内外盘"
+              onClick={onExplainAI}
+            >
+              <Sparkles size={11.5} />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Ask 5 -> Ask 1 */}
@@ -280,7 +296,10 @@ const RangeGaugePanel: React.FC<{
 };
 
 /** Fund Side Profile Panel (Stage returns & Asset allocation) */
-const FundSidePanel: React.FC<{ profile: FundProfileSummary }> = ({ profile }) => {
+const FundSidePanel: React.FC<{ profile: FundProfileSummary; onExplainAI?: () => void }> = ({
+  profile,
+  onExplainAI,
+}) => {
   const stages = [
     { label: '近 1 月', val: profile.stageReturns.oneMonth },
     { label: '近 3 月', val: profile.stageReturns.threeMonth },
@@ -293,7 +312,20 @@ const FundSidePanel: React.FC<{ profile: FundProfileSummary }> = ({ profile }) =
     <div className="mg-depth-card">
       <div className="mg-depth-head">
         <span className="mg-card-title">基金档案与业绩</span>
-        {profile.rate != null && <span className="mg-tag num">费率 {profile.rate}%</span>}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          {profile.rate != null && <span className="mg-tag num">费率 {profile.rate}%</span>}
+          {onExplainAI && (
+            <button
+              type="button"
+              className="mg-icon-btn"
+              style={{ width: 22, height: 22 }}
+              title="AI 解读基金业绩与配置"
+              onClick={onExplainAI}
+            >
+              <Sparkles size={11.5} />
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="mg-fund-stage-grid">
@@ -345,7 +377,8 @@ const ChipDistributionCard: React.FC<{
   chip: ChipSnapshot;
   currentPrice: number;
   assetType: string;
-}> = ({ chip, currentPrice, assetType }) => {
+  onExplainAI?: () => void;
+}> = ({ chip, currentPrice, assetType, onExplainAI }) => {
   const bins = useMemo(() => {
     const hist = chip.histogram;
     if (!hist || hist.prices.length === 0) return [];
@@ -378,9 +411,22 @@ const ChipDistributionCard: React.FC<{
     <section className="mg-detail-card">
       <div className="mg-card-head">
         <span className="mg-card-title">筹码分布 (CYQ)</span>
-        <span className="num mg-leg-dim" style={{ fontSize: 11 }}>
-          {chip.date}
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span className="num mg-leg-dim" style={{ fontSize: 11 }}>
+            {chip.date}
+          </span>
+          {onExplainAI && (
+            <button
+              type="button"
+              className="mg-icon-btn"
+              style={{ width: 22, height: 22 }}
+              title="AI 解读筹码分布"
+              onClick={onExplainAI}
+            >
+              <Sparkles size={11.5} />
+            </button>
+          )}
+        </div>
       </div>
 
       {bins.length > 0 && (
@@ -455,7 +501,8 @@ const ChipDistributionCard: React.FC<{
 const CapitalFlowCard: React.FC<{
   summary: StockDetailData['fundFlowSummary'];
   daily: DailyFundFlowPoint[];
-}> = ({ summary, daily }) => {
+  onExplainAI?: () => void;
+}> = ({ summary, daily, onExplainAI }) => {
   const recent = daily.slice(-10);
   const latest = recent[recent.length - 1];
   const sum10d = recent.reduce((acc, d) => acc + (d.mainNetInflow || 0), 0);
@@ -474,9 +521,22 @@ const CapitalFlowCard: React.FC<{
     <section className="mg-detail-card">
       <div className="mg-card-head">
         <span className="mg-card-title">主力资金流向</span>
-        <span className="num mg-leg-dim" style={{ fontSize: 11 }}>
-          {latest?.date || summary?.date || ''}
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span className="num mg-leg-dim" style={{ fontSize: 11 }}>
+            {latest?.date || summary?.date || ''}
+          </span>
+          {onExplainAI && (
+            <button
+              type="button"
+              className="mg-icon-btn"
+              style={{ width: 22, height: 22 }}
+              title="AI 解读主力资金流向"
+              onClick={onExplainAI}
+            >
+              <Sparkles size={11.5} />
+            </button>
+          )}
+        </div>
       </div>
 
       {summary && (
@@ -795,11 +855,14 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
   onDiagnoseAI,
   onUpdateThesis,
   onReviewThesisAI,
+  onClearPriceLevels,
+  onExplainCardAI,
 }) => {
   const [overlay, setOverlay] = useState<MainOverlayMode>('ma');
   const [showVolume, setShowVolume] = useState(true);
   const [showCostLine, setShowCostLine] = useState(true);
   const [showTradeMarkers, setShowTradeMarkers] = useState(true);
+  const [showAILevels, setShowAILevels] = useState(true);
   const [subIndicator, setSubIndicator] = useState<SubIndicatorMode>('macd');
   const [eventTab, setEventTab] = useState<'signals' | 'anomalies' | 'dividends'>('signals');
   const [metricsExpanded, setMetricsExpanded] = useState(false);
@@ -1130,6 +1193,28 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
                     买卖点
                   </button>
                 )}
+                {isKline && item.priceLevels && item.priceLevels.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      className={`mg-ind-btn ${showAILevels ? 'is-active' : ''}`}
+                      onClick={() => setShowAILevels((v) => !v)}
+                      title="显隐 AI 关键支撑/阻力/止损位参考线"
+                    >
+                      AI价位({item.priceLevels.length})
+                    </button>
+                    {onClearPriceLevels && (
+                      <button
+                        type="button"
+                        className="mg-ind-btn"
+                        title="清除 AI 价位线"
+                        onClick={() => void onClearPriceLevels(item)}
+                      >
+                        清除
+                      </button>
+                    )}
+                  </>
+                )}
                 {isCompactMobile && isKline && (
                   <>
                     <span className="mg-ind-divider" aria-hidden="true" />
@@ -1171,12 +1256,14 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
               prevClose={quote?.prevClose}
               costPrice={position?.hasPosition ? position.avgCost : undefined}
               transactions={transactions}
+              priceLevels={item.priceLevels ?? []}
               assetType={item.assetType}
               loading={detailLoading}
               overlay={overlay}
               showVolume={showVolume}
               showCostLine={showCostLine}
               showTradeMarkers={showTradeMarkers}
+              showAILevels={showAILevels}
               subIndicator={subIndicator}
             />
           </section>
@@ -1188,9 +1275,45 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
                 quote={quote}
                 assetType={item.assetType}
                 largeOrder={detail?.largeOrder ?? null}
+                onExplainAI={
+                  onExplainCardAI
+                    ? () => {
+                        const asks = (quote.ask || [])
+                          .slice(0, 5)
+                          .map((a, i) => `卖${i + 1}: ${a.price} (${a.volume})`)
+                          .join(' | ');
+                        const bids = (quote.bid || [])
+                          .slice(0, 5)
+                          .map((b, i) => `买${i + 1}: ${b.price} (${b.volume})`)
+                          .join(' | ');
+                        const lo = detail?.largeOrder
+                          ? `\n大单占比: 买大 ${detail.largeOrder.buyLargeRatio.toFixed(1)}% / 卖大 ${detail.largeOrder.sellLargeRatio.toFixed(1)}%`
+                          : '';
+                        onExplainCardAI(
+                          item,
+                          '五档盘口与内外盘',
+                          `- 卖盘: ${asks || '无'}\n- 买盘: ${bids || '无'}\n- 外盘: ${quote.outerVolume ?? 0} / 内盘: ${quote.innerVolume ?? 0}${lo}`
+                        );
+                      }
+                    : undefined
+                }
               />
             ) : isFund && detail?.fundProfile ? (
-              <FundSidePanel profile={detail.fundProfile} />
+              <FundSidePanel
+                profile={detail.fundProfile}
+                onExplainAI={
+                  onExplainCardAI
+                    ? () => {
+                        const p = detail.fundProfile!;
+                        const ret = `近1月 ${p.stageReturns.oneMonth ?? '--'}%, 近3月 ${p.stageReturns.threeMonth ?? '--'}%, 近6月 ${p.stageReturns.sixMonth ?? '--'}%, 近1年 ${p.stageReturns.oneYear ?? '--'}%`;
+                        const alloc = p.allocation
+                          ? `股票 ${p.allocation.stockRatio ?? '--'}% / 债券 ${p.allocation.bondRatio ?? '--'}% / 现金 ${p.allocation.cashRatio ?? '--'}%`
+                          : '无资产配置数据';
+                        onExplainCardAI(item, '基金档案与业绩', `- 阶段收益: ${ret}\n- 资产配置: ${alloc}\n- 费率: ${p.rate ?? '--'}%`);
+                      }
+                    : undefined
+                }
+              />
             ) : (
               <RangeGaugePanel
                 quote={quote}
@@ -1265,6 +1388,18 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
                 chip={detail.chip}
                 currentPrice={quote?.price ?? 0}
                 assetType={item.assetType}
+                onExplainAI={
+                  onExplainCardAI
+                    ? () => {
+                        const c = detail.chip!;
+                        onExplainCardAI(
+                          item,
+                          '筹码分布 (CYQ)',
+                          `- 日期: ${c.date}\n- 获利比例: ${c.profitRatio != null ? `${(c.profitRatio * 100).toFixed(1)}%` : '--'}\n- 筹码平均成本: ${c.avgCost ?? '--'}\n- 90% 成本区间: ${c.cost90Low ?? '--'} ~ ${c.cost90High ?? '--'}（集中度 ${c.concentration90 != null ? `${(c.concentration90 * 100).toFixed(1)}%` : '--'}）\n- 70% 集中度: ${c.concentration70 != null ? `${(c.concentration70 * 100).toFixed(1)}%` : '--'}`
+                        );
+                      }
+                    : undefined
+                }
               />
             )}
 
@@ -1273,6 +1408,24 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
               <CapitalFlowCard
                 summary={detail?.fundFlowSummary ?? null}
                 daily={detail?.fundFlowDaily ?? []}
+                onExplainAI={
+                  onExplainCardAI
+                    ? () => {
+                        const s = detail?.fundFlowSummary;
+                        const recent = (detail?.fundFlowDaily ?? []).slice(-5);
+                        const lines = [
+                          s
+                            ? `- 今日主力净流入: ${s.mainNet}（占比 ${s.mainNetRatio.toFixed(2)}%），散户净流入: ${s.retailNet}`
+                            : '',
+                          ...recent.map(
+                            (d) =>
+                              `- ${d.date}: 收 ${d.close} (${formatPercent(d.changePercent)}) | 主力净流入 ${d.mainNetInflow}（超大单 ${d.superLargeNetInflow} / 大单 ${d.largeNetInflow}）`
+                          ),
+                        ].filter(Boolean);
+                        onExplainCardAI(item, '主力资金流向', lines.join('\n'));
+                      }
+                    : undefined
+                }
               />
             )}
           </div>
