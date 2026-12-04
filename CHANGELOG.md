@@ -2,6 +2,39 @@
 
 每个版本发布时，GitHub Release 的说明取自本文件对应版本的小节，按「修复问题、新增功能、优化改进、下载地址」组织，没有内容的小节不写。发版前请先在这里补充内容。
 
+## v0.4.0
+
+<!-- 亮点：AI 全链路投研工具箱（选股回测/多标的 PK/基金穿透/研报速读/受控动作卡片）、K 线 AI 价位联动、桌面双模式迷你浮窗与老板键、供应商模型下拉检索 -->
+
+### 修复问题
+
+- **修复 Markdown 链接在应用内直接打开的问题**：统一拦截分析面板与关于页中的 Markdown 外部链接点击，改由系统默认浏览器打开，避免直接跳转覆盖当前应用界面。
+
+### 新增功能
+
+- **AI 全链路投研工具箱**：集成 **多标的横向 PK**、**自然语言选股（基于 `stock-sdk/screener`）**、**轻量策略回测（双均线 / RSI / 布林带 / 定投）**、**股票 + ETF + 基金底层持仓穿透体检**、**财报/研报文档速读（TXT / MD / PDF）**，以及 **每日早报与收盘复盘定时提醒**。
+- **受控动作确认卡片与盘中语义预警**：支持在对话中通过自然语言生成加自选、记流水、设预警等受控 Action 卡片并经人工确认后写入；新增自定义语义预警规则与盘中异动 AI 归因，并与桌面迷你小窗联动提醒。
+- **K 线 AI 价位联动与盘面局部解读入口**：单股 AI 诊断支持将关键支撑位、阻力位、止损位与目标位一键画到 K 线图；五档盘口、筹码分布、资金流与基金卡片均新增「AI 解读」微入口。
+- **扩充 AI 投研工具链、个人投资画像与交易试算**：新增公告快讯、财务摘要、板块排行与基金重仓等只读投研工具，同步支持个人投资风格画像配置、记账前成本/仓位影响试算、交易行为体检与买入逻辑回溯。
+- **桌面迷你浮窗双模式升级与全局老板键**：新增列表浮窗与紧凑悬浮条双模式切换、内容自适应高度、迷你窗透明度调节（35%–100%）、多维筛选/排序/指标列切换，以及系统托盘菜单与全局老板键（默认 `Alt+Q`）一键隐藏/恢复。
+- **云端供应商模型列表拉取与检索选择**：支持在线拉取供应商可用模型列表，并提供可检索的模型下拉选择组件。
+
+### 优化改进
+
+- **文档与测试完善**：同步更新 `README.md` 中的桌面迷你浮窗与全链路 AI 投研能力说明，并补充前后端核心引擎与窗口状态单元测试。
+
+### 下载地址
+
+| 系统 | 安装包 |
+| --- | --- |
+| macOS（Apple 芯片与 Intel 通用） | [StockGo-0.4.0-mac-universal.dmg](https://github.com/quietseek/stockgo/releases/download/v0.4.0/StockGo-0.4.0-mac-universal.dmg) |
+| Windows 10 / 11 | [StockGo-0.4.0-win-x64-setup.exe](https://github.com/quietseek/stockgo/releases/download/v0.4.0/StockGo-0.4.0-win-x64-setup.exe) |
+| Linux（Debian / Ubuntu） | [StockGo-0.4.0-linux-amd64.deb](https://github.com/quietseek/stockgo/releases/download/v0.4.0/StockGo-0.4.0-linux-amd64.deb) |
+| Android（ARM64 正式签名安装包） | [StockGo-0.4.0-android-arm64.apk](https://github.com/quietseek/stockgo/releases/download/v0.4.0/StockGo-0.4.0-android-arm64.apk) |
+| iOS（Simulator 测试包） | [StockGo-0.4.0-ios-simulator.app.zip](https://github.com/quietseek/stockgo/releases/download/v0.4.0/StockGo-0.4.0-ios-simulator.app.zip) |
+
+> Windows 需要 WebView2 运行时；Linux 需要 GTK 4 与 WebKitGTK 6.0；Android 支持从 `v0.3.0`（正式签名版）起直接覆盖升级，也可在「设置 → 关于」中应用内一键在线更新。
+
 ## v0.3.2
 
 <!-- 亮点：Android 应用内一键覆盖升级、移动端系统返回导航栈、修复公募基金涨跌幅与今日盈亏计算及 ETF/基金搜索分类 -->
