@@ -2,7 +2,6 @@ package appupdate
 
 import (
 	"errors"
-	"os"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -113,14 +112,20 @@ func (s *Service) CheckUpdate(manual bool, customURL string) update.Check {
 	return s.checker.Check(s.version, installKind(), manual, customURL)
 }
 
-// InstallUpdate downloads and installs the latest release, then exits & relaunches the app.
+// InstallUpdate downloads and installs the latest release.
+// On desktop it exits & relaunches the app; on Android it hands off the APK to the system installer.
 func (s *Service) InstallUpdate(customURL string) InstallResult {
 	if !s.updating.CompareAndSwap(false, true) {
 		return InstallResult{Error: "正在更新中"}
 	}
-	if err := s.installUpdate(customURL); err != nil {
+	shouldQuit, err := s.installUpdate(customURL)
+	if err != nil {
 		s.updating.Store(false)
 		return InstallResult{Error: err.Error()}
+	}
+	if !shouldQuit {
+		s.updating.Store(false)
+		return InstallResult{OK: true}
 	}
 	go func() {
 		time.Sleep(300 * time.Millisecond)
@@ -151,40 +156,43 @@ func (s *Service) emitProgress(p UpdateProgress) {
 	}
 }
 
-func (s *Service) installUpdate(customURL string) error {
+func (s *Service) installUpdate(customURL string) (bool, error) {
 	kind := installKind()
 	c := s.checker.Check(s.version, kind, true, customURL)
 	switch {
 	case !c.OK:
-		return errors.New(c.Error)
+		return false, errors.New(c.Error)
 	case !c.HasUpdate:
-		return errors.New("已是最新版本")
+		return false, errors.New("已是最新版本")
 	case c.Asset == nil:
-		return errors.New("当前安装方式不支持自动更新，请前往下载页手动安装")
+		return false, errors.New("当前安装方式不支持自动更新，请前往下载页手动安装")
 	}
 
-	dir, err := os.MkdirTemp("", "stockgo-update-")
+	dest, cleanupOnErr, err := prepareDownloadDest(filepath.Base(c.Asset.Name))
 	if err != nil {
-		return err
+		return false, err
 	}
-	dest := filepath.Join(dir, filepath.Base(c.Asset.Name))
 	err = update.Download(c.Asset.URL, dest, func(received, total int64) {
 		s.emitProgress(UpdateProgress{Phase: "download", Received: received, Total: total})
 	})
 	if err != nil {
-		_ = os.RemoveAll(dir)
-		return err
+		if cleanupOnErr != nil {
+			cleanupOnErr()
+		}
+		return false, err
 	}
 
 	s.emitProgress(UpdateProgress{Phase: "install"})
-	time.Sleep(600 * time.Millisecond)
+	if kind != update.KindAndroidArm64 {
+		time.Sleep(600 * time.Millisecond)
+	}
 
-	needsRelaunch, err := runPlatformInstall(kind, dest)
+	shouldQuit, needsRelaunch, err := runPlatformInstall(kind, dest)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if needsRelaunch {
 		s.relaunch.Store(true)
 	}
-	return nil
+	return shouldQuit, nil
 }

@@ -22,6 +22,7 @@ import type {
   WatchlistItem,
 } from '../types/domain';
 import { isMobilePlatform } from '../services/wailsBridge';
+import { BACK_PRIORITY, useBackHandler } from '../utils/mobileBack';
 import {
   formatMoney,
   formatPercent,
@@ -85,6 +86,9 @@ export const WatchlistTable: React.FC<WatchlistTableProps> = ({
   const [editMode, setEditMode] = useState<boolean>(false);
   const [filterMenuOpen, setFilterMenuOpen] = useState<boolean>(false);
   const filterMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useBackHandler(filterMenuOpen, () => setFilterMenuOpen(false), BACK_PRIORITY.OVERLAY);
+  useBackHandler(editMode, () => setEditMode(false), BACK_PRIORITY.SUBVIEW);
 
   useEffect(() => {
     if (!filterMenuOpen) return;

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 import { isMobilePlatform } from '../../services/wailsBridge';
+import { BACK_PRIORITY, useBackHandler } from '../../utils/mobileBack';
 
 export interface SelectOption {
   value: string;
@@ -55,6 +56,8 @@ export const Select: React.FC<SelectProps> = ({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const dragStartYRef = useRef<number | null>(null);
+
+  useBackHandler(open, () => setOpen(false), BACK_PRIORITY.OVERLAY);
 
   const selected = options.find((o) => o.value === value);
 

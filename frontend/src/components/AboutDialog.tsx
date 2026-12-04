@@ -1,7 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { ExternalLink, RefreshCw } from 'lucide-react';
 import type { AppInfo, UpdateCheck, UpdateProgress } from '../types/domain';
 import { backend } from '../services/wailsBridge';
+import { cleanReleaseNotes } from '../utils/releaseNotes';
 import { DialogSheet } from './ui/DialogSheet';
 
 export interface UpdateState {
@@ -24,6 +27,7 @@ export const AboutContent: React.FC<AboutContentProps> = ({
 }) => {
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [installing, setInstalling] = useState<UpdateProgress | null>(null);
+  const [installHint, setInstallHint] = useState('');
   const [installError, setInstallError] = useState('');
 
   useEffect(() => {
@@ -33,14 +37,38 @@ export const AboutContent: React.FC<AboutContentProps> = ({
 
   useEffect(() => {
     if (!active) return;
-    return backend.onUpdateProgress(setInstalling);
+    return backend.onUpdateProgress((p) => {
+      if (p.phase === 'installer_opened') {
+        setInstalling(null);
+        setInstallError('');
+        setInstallHint('已打开系统安装器，请按提示完成更新');
+        return;
+      }
+      if (p.phase === 'permission_denied') {
+        setInstalling(null);
+        setInstallError('');
+        setInstallHint('未授予安装权限，请点击「立即更新」重新授权');
+        return;
+      }
+      if (p.phase === 'installer_failed') {
+        setInstalling(null);
+        setInstallHint('');
+        setInstallError('无法拉起系统安装器，请前往下载页手动安装');
+        return;
+      }
+      setInstallHint('');
+      setInstalling(p);
+    });
   }, [active]);
 
   const r = update.result;
+  const cleanedNotes = useMemo(() => cleanReleaseNotes(r?.releaseNotes || ''), [r?.releaseNotes]);
   const mb = (n: number) => (n / 1024 / 1024).toFixed(1);
+  const isAndroid = info?.platform === 'android';
 
   const handleInstall = async () => {
     setInstallError('');
+    setInstallHint('');
     setInstalling({ phase: 'download', received: 0, total: 0 });
     try {
       const res = await backend.installUpdate(customManifestUrl);
@@ -56,25 +84,31 @@ export const AboutContent: React.FC<AboutContentProps> = ({
 
   const progressText = !installing
     ? ''
-    : installing.phase === 'install'
-      ? '正在安装，完成后会自动重新打开…'
-      : installing.total > 0
-        ? `正在下载 ${Math.floor((installing.received / installing.total) * 100)}%（${mb(installing.received)} / ${mb(installing.total)} MB）`
-        : `正在下载 ${mb(installing.received)} MB`;
+    : installing.phase === 'permission'
+      ? '请在系统设置中允许安装未知来源应用，返回后将自动继续…'
+      : installing.phase === 'install'
+        ? isAndroid
+          ? '正在打开系统安装器…'
+          : '正在安装，完成后会自动重新打开…'
+        : installing.total > 0
+          ? `正在下载 ${Math.floor((installing.received / installing.total) * 100)}%（${mb(installing.received)} / ${mb(installing.total)} MB）`
+          : `正在下载 ${mb(installing.received)} MB`;
 
   const subtitle = installing
     ? progressText
     : installError
       ? `自动更新失败：${installError}`
-      : update.checking
-        ? '检查中…'
-        : !r
-          ? ''
-          : !r.ok
-            ? r.error || '检查失败'
-            : r.hasUpdate
-              ? `新版本 v${r.latest}`
-              : '已是最新';
+      : installHint
+        ? installHint
+        : update.checking
+          ? '检查中…'
+          : !r
+            ? ''
+            : !r.ok
+              ? r.error || '检查失败'
+              : r.hasUpdate
+                ? `新版本 v${r.latest}`
+                : '已是最新';
 
   return (
     <div className="mg-about">
@@ -135,10 +169,31 @@ export const AboutContent: React.FC<AboutContentProps> = ({
         </div>
       )}
 
-      {r?.ok && r.hasUpdate && r.releaseNotes && (
+      {r?.ok && r.hasUpdate && cleanedNotes && (
         <div className="mg-about-notes">
           <div className="mg-about-notes-title">v{r.latest} 更新内容</div>
-          <pre className="mg-about-notes-body">{r.releaseNotes}</pre>
+          <div className="mg-about-notes-body mg-about-markdown">
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              components={{
+                a: ({ href, children, ...props }) => (
+                  <a
+                    {...props}
+                    href={href}
+                    onClick={(e) => {
+                      if (!href) return;
+                      e.preventDefault();
+                      void backend.openExternal(href);
+                    }}
+                  >
+                    {children}
+                  </a>
+                ),
+              }}
+            >
+              {cleanedNotes}
+            </ReactMarkdown>
+          </div>
         </div>
       )}
 

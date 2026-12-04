@@ -451,9 +451,14 @@ public class WailsBridge {
     }
 
     /**
-     * Open a URL in the system browser.
+     * Open a URL in the system browser, or handle internal in-app update URIs
+     * emitted by Go's mobile appupdate platform layer.
      */
     public void openURL(final String url) {
+        if (url != null && url.startsWith("stockgo-install://apk")) {
+            handleInternalApkInstall(url);
+            return;
+        }
         mainHandler.post(() -> {
             try {
                 Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
@@ -461,6 +466,59 @@ public class WailsBridge {
                 activity.startActivity(view);
             } catch (Exception e) {
                 Log.e(TAG, "openURL failed", e);
+            }
+        });
+    }
+
+    /**
+     * Emit an update:progress phase event back to the WebView frontend.
+     */
+    public void emitUpdatePhase(String phase) {
+        try {
+            JSONObject payload = new JSONObject()
+                    .put("phase", phase)
+                    .put("received", 0)
+                    .put("total", 0);
+            emitEvent("update:progress", payload.toString());
+        } catch (Exception e) {
+            Log.e(TAG, "emitUpdatePhase failed", e);
+        }
+    }
+
+    private void handleInternalApkInstall(final String rawUri) {
+        mainHandler.post(() -> {
+            try {
+                Uri uri = Uri.parse(rawUri);
+                String fileName = uri.getQueryParameter("name");
+                if (fileName == null || fileName.isEmpty()
+                        || fileName.contains("/") || fileName.contains("\\")
+                        || fileName.contains("..")
+                        || !fileName.toLowerCase(Locale.ROOT).endsWith(".apk")) {
+                    Log.w(TAG, "Rejected invalid APK update filename: " + fileName);
+                    emitUpdatePhase("installer_failed");
+                    return;
+                }
+
+                java.io.File updatesDir = new java.io.File(activity.getFilesDir(), "updates");
+                java.io.File apkFile = new java.io.File(updatesDir, fileName);
+                String canonicalDir = updatesDir.getCanonicalPath();
+                String canonicalApk = apkFile.getCanonicalPath();
+                if (!canonicalApk.startsWith(canonicalDir + java.io.File.separator)
+                        || !apkFile.exists() || !apkFile.isFile() || apkFile.length() <= 0) {
+                    Log.w(TAG, "APK update file missing or outside updates dir: " + canonicalApk);
+                    emitUpdatePhase("installer_failed");
+                    return;
+                }
+
+                if (activity instanceof MainActivity) {
+                    ((MainActivity) activity).installUpdateApk(apkFile);
+                } else {
+                    Log.e(TAG, "Activity is not MainActivity, cannot launch APK installer");
+                    emitUpdatePhase("installer_failed");
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "handleInternalApkInstall failed", e);
+                emitUpdatePhase("installer_failed");
             }
         });
     }

@@ -20,6 +20,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.util.Base64;
 import android.util.Log;
 import android.view.View;
@@ -33,6 +34,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.FileProvider;
@@ -65,6 +67,7 @@ public class MainActivity extends AppCompatActivity {
 
     private WebView webView;
     private WailsBridge bridge;
+    private OnBackPressedCallback backPressedCallback;
     // Battery: system-event receivers are registered only while the activity is
     // in the foreground (onStart) and torn down in onStop, so background battery/
     // network/screen broadcasts don't wake the app.
@@ -80,9 +83,11 @@ public class MainActivity extends AppCompatActivity {
     // In-flight callback for an HTML <input type="file"> chooser opened by the
     // WebView's WebChromeClient (null when idle).
     private static final int WEBVIEW_FILE_CHOOSER_REQUEST = 7004;
+    private static final int INSTALL_UNKNOWN_APP_SOURCES_REQUEST = 7005;
     private ValueCallback<Uri[]> webViewFileChooserCallback;
     private File pendingCaptureFile;
     private boolean pendingCaptureIsVideo;
+    private File pendingUpdateApk;
 
     // System-event sources (battery/power, screen lock, network). Registered in
     // onCreate, torn down in onDestroy. Each forwards a "system:*" event to JS
@@ -120,6 +125,9 @@ public class MainActivity extends AppCompatActivity {
 
         // Set up WebView
         setupWebView();
+
+        // Intercept system back button / edge-swipe gesture and route to the SPA first
+        setupBackNavigation();
 
         // Load the application
         loadApplication();
@@ -285,6 +293,42 @@ public class MainActivity extends AppCompatActivity {
         String url = WAILS_SCHEME + "://" + WAILS_HOST + "/";
         if (DEBUG) Log.d(TAG, "Loading URL: " + url);
         webView.loadUrl(url);
+    }
+
+    private void setupBackNavigation() {
+        backPressedCallback = new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (webView == null) {
+                    allowDefaultBack();
+                    return;
+                }
+                webView.evaluateJavascript(
+                        "(function(){try{return typeof window.__stockgoHandleBack==='function'&&Boolean(window.__stockgoHandleBack());}catch(e){return false;}})()",
+                        value -> {
+                            if (isFinishing() || isDestroyed()) {
+                                return;
+                            }
+                            if ("true".equals(value)) {
+                                return;
+                            }
+                            if (webView != null && webView.canGoBack()) {
+                                webView.goBack();
+                                return;
+                            }
+                            allowDefaultBack();
+                        }
+                );
+            }
+        };
+        getOnBackPressedDispatcher().addCallback(this, backPressedCallback);
+    }
+
+    private void allowDefaultBack() {
+        if (backPressedCallback != null) {
+            backPressedCallback.setEnabled(false);
+        }
+        getOnBackPressedDispatcher().onBackPressed();
     }
 
     /**
@@ -526,9 +570,72 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * Trigger installation of a downloaded update APK using FileProvider.
+     * On Android 8.0+, checks unknown-sources permission first and automatically
+     * resumes installation after the user grants it in system settings.
+     */
+    public void installUpdateApk(File apkFile) {
+        if (apkFile == null || !apkFile.exists() || !apkFile.isFile()) {
+            bridge.emitUpdatePhase("installer_failed");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && !getPackageManager().canRequestPackageInstalls()) {
+            pendingUpdateApk = apkFile;
+            bridge.emitUpdatePhase("permission");
+            Intent permIntent = new Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName())
+            );
+            try {
+                startActivityForResult(permIntent, INSTALL_UNKNOWN_APP_SOURCES_REQUEST);
+            } catch (Exception e) {
+                Log.e(TAG, "Failed to open unknown app sources settings", e);
+                pendingUpdateApk = null;
+                bridge.emitUpdatePhase("installer_failed");
+            }
+            return;
+        }
+        launchApkInstaller(apkFile);
+    }
+
+    private void launchApkInstaller(File apkFile) {
+        try {
+            Uri apkUri = FileProvider.getUriForFile(
+                    this,
+                    BuildConfig.APPLICATION_ID + ".fileprovider",
+                    apkFile
+            );
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(intent);
+            bridge.emitUpdatePhase("installer_opened");
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to launch APK installer", e);
+            bridge.emitUpdatePhase("installer_failed");
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == INSTALL_UNKNOWN_APP_SOURCES_REQUEST) {
+            File apk = pendingUpdateApk;
+            pendingUpdateApk = null;
+            if (apk == null || !apk.exists()) {
+                bridge.emitUpdatePhase("installer_failed");
+                return;
+            }
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+                    || getPackageManager().canRequestPackageInstalls()) {
+                launchApkInstaller(apk);
+            } else {
+                bridge.emitUpdatePhase("permission_denied");
+            }
+            return;
+        }
         if (requestCode == PHOTO_CAPTURE_REQUEST || requestCode == VIDEO_CAPTURE_REQUEST) {
             handleCaptureResult(resultCode, data);
             return;
@@ -899,6 +1006,9 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (backPressedCallback != null) {
+            backPressedCallback.setEnabled(true);
+        }
         if (bridge != null) {
             bridge.onResume();
         }
@@ -941,15 +1051,6 @@ public class MainActivity extends AppCompatActivity {
         }
         if (webView != null) {
             webView.destroy();
-        }
-    }
-
-    @Override
-    public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
-        } else {
-            super.onBackPressed();
         }
     }
 }

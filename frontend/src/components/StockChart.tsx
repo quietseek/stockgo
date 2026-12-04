@@ -974,7 +974,7 @@ export const StockChart: React.FC<StockChartProps> = ({
             )}
 
             {subIndicator === 'macd' && telemetry.dif != null && (
-              <span className="mg-ind-sep">
+              <span className={`mg-chart-subind-legend ${overlay !== 'none' ? 'has-divider' : ''}`}>
                 <span style={{ color: '#f59e0b' }}>DIF {telemetry.dif.toFixed(2)}</span>
                 {telemetry.dea != null && (
                   <span style={{ color: '#3b82f6' }}>DEA {telemetry.dea.toFixed(2)}</span>
@@ -988,7 +988,7 @@ export const StockChart: React.FC<StockChartProps> = ({
             )}
 
             {subIndicator === 'kdj' && telemetry.kdjK != null && (
-              <span className="mg-ind-sep">
+              <span className={`mg-chart-subind-legend ${overlay !== 'none' ? 'has-divider' : ''}`}>
                 <span style={{ color: '#f59e0b' }}>K {telemetry.kdjK.toFixed(1)}</span>
                 {telemetry.kdjD != null && (
                   <span style={{ color: '#3b82f6' }}>D {telemetry.kdjD.toFixed(1)}</span>
@@ -1000,7 +1000,7 @@ export const StockChart: React.FC<StockChartProps> = ({
             )}
 
             {subIndicator === 'rsi' && telemetry.rsi6 != null && (
-              <span className="mg-ind-sep">
+              <span className={`mg-chart-subind-legend ${overlay !== 'none' ? 'has-divider' : ''}`}>
                 <span style={{ color: '#f59e0b' }}>RSI6 {telemetry.rsi6.toFixed(1)}</span>
                 {telemetry.rsi12 != null && (
                   <span style={{ color: '#3b82f6' }}>RSI12 {telemetry.rsi12.toFixed(1)}</span>

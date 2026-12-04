@@ -49,6 +49,22 @@ for (const [file, pattern] of checks) {
   }
 }
 
+const semverMatch = expected.match(/^(\d+)\.(\d+)\.(\d+)$/)
+if (semverMatch) {
+  const expectedCode = Number(semverMatch[1]) * 10000 + Number(semverMatch[2]) * 100 + Number(semverMatch[3])
+  const gradle = read('build/android/app/build.gradle')
+  const codeMatch = gradle.match(/^\s*versionCode\s+(\d+)/m)
+  if (!codeMatch) {
+    console.error('[FAIL] build/android/app/build.gradle: 未匹配到 versionCode')
+    failed = true
+  } else if (Number(codeMatch[1]) !== expectedCode) {
+    console.error(
+      `[FAIL] build/android/app/build.gradle: versionCode 为 ${codeMatch[1]}，期望 ${expectedCode}（用于支持 Android 覆盖安装）`
+    )
+    failed = true
+  }
+}
+
 if (failed) {
   console.error('\n请同步所有版本号（修改 build/config.yml 后可运行 wails3 task common:update:build-assets）')
   process.exit(1)

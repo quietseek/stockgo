@@ -31,6 +31,7 @@ import type {
 } from '../types/domain';
 import { isMobilePlatform } from '../services/wailsBridge';
 import { normalizeSymbolKey } from '../utils/format';
+import { BACK_PRIORITY, useBackHandler } from '../utils/mobileBack';
 
 interface AIInsightPanelProps {
   providers: ProviderProfile[];
@@ -206,6 +207,9 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
+  useBackHandler(menuOpen, () => setMenuOpen(false), BACK_PRIORITY.OVERLAY);
+  useBackHandler(showHistory, () => setShowHistory(false), BACK_PRIORITY.SUBVIEW);
+
   const visibleProviders = useMemo(
     () =>
       providers.filter((p) => {
@@ -274,14 +278,15 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
         <div className="mg-ai-scroll">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <strong style={{ fontSize: 12.5 }}>历史分析 ({filteredInsights.length})</strong>
-            <div style={{ display: 'flex', gap: 4 }}>
+            <div style={{ display: 'flex', gap: 4, minWidth: 0 }}>
               {selectedItem && (
                 <button
                   type="button"
-                  className={`mg-icon-btn ${historyFilter === 'current' ? 'is-active' : ''}`}
+                  className={`mg-icon-btn mg-history-stock-btn ${historyFilter === 'current' ? 'is-active' : ''}`}
                   onClick={() => setHistoryFilter('current')}
+                  title={selectedItem.name}
                 >
-                  {selectedItem.name}
+                  <span className="mg-truncate-text">{selectedItem.name}</span>
                 </button>
               )}
               <button
@@ -362,8 +367,10 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
                     className="mg-pill-btn is-primary"
                     disabled={providerStatus.busy}
                     onClick={onQuickStockDiagnose}
+                    title={`深度诊断 ${selectedItem.name}`}
                   >
-                    <Sparkles size={12} /> 深度诊断 {selectedItem.name}
+                    <Sparkles size={12} style={{ flexShrink: 0 }} />
+                    <span className="mg-pill-btn-label">深度诊断 {selectedItem.name}</span>
                   </button>
                 )}
                 <button
@@ -608,10 +615,16 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
                   type="button"
                   className={`mg-context-pill ${includeContext ? 'is-active' : ''}`}
                   onClick={() => setIncludeContext((v) => !v)}
-                  title="点击切换是否在提问时自动附带当前标的实时行情与持仓摘要"
+                  title={
+                    includeContext
+                      ? `已引用 ${selectedItem.name}，点击取消附带实时行情与持仓摘要`
+                      : `点击在提问时自动附带 ${selectedItem.name} 的实时行情与持仓摘要`
+                  }
                 >
-                  <Paperclip size={11} />
-                  <span>{includeContext ? selectedItem.name : `未引用`}</span>
+                  <Paperclip size={11} className="mg-context-pill-icon" />
+                  <span className="mg-context-pill-label">
+                    {includeContext ? selectedItem.name : '未引用'}
+                  </span>
                 </button>
               )}
             </div>

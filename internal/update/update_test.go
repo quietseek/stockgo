@@ -58,3 +58,19 @@ func TestCheckerWithMockServer(t *testing.T) {
 		t.Fatalf("expected installable windows asset, got %+v", res)
 	}
 }
+
+func TestPickAssetAndroidArm64(t *testing.T) {
+	assets := []Asset{
+		{Name: "StockGo-0.3.2-mac-universal.dmg", URL: "https://example.com/mac.dmg", Size: 100},
+		{Name: "StockGo-0.3.2-android-arm64.apk", URL: "https://example.com/app.apk", Size: 200},
+	}
+
+	got := PickAsset(assets, KindAndroidArm64)
+	if got == nil || got.Name != "StockGo-0.3.2-android-arm64.apk" {
+		t.Fatalf("expected android arm64 apk asset, got %+v", got)
+	}
+
+	if none := PickAsset(assets, ""); none != nil {
+		t.Fatalf("expected nil asset for empty install kind, got %+v", none)
+	}
+}

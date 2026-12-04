@@ -1072,7 +1072,7 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
                         {adj === 'qfq' ? '前复权' : adj === 'hfq' ? '后复权' : '不复权'}
                       </button>
                     ))}
-                    <span className="mg-ind-sep" aria-hidden="true" />
+                    <span className="mg-ind-divider" aria-hidden="true" />
                   </>
                 )}
                 {isKline && (
@@ -1120,7 +1120,7 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
                 )}
                 {isCompactMobile && isKline && (
                   <>
-                    <span className="mg-ind-sep" aria-hidden="true" />
+                    <span className="mg-ind-divider" aria-hidden="true" />
                     {(['macd', 'kdj', 'rsi', 'none'] as SubIndicatorMode[]).map((ind) => (
                       <button
                         key={ind}

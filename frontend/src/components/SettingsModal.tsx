@@ -25,6 +25,7 @@ import {
   type ProviderStatus,
 } from '../types/domain';
 import { backend, isMobilePlatform } from '../services/wailsBridge';
+import { BACK_PRIORITY, useBackHandler } from '../utils/mobileBack';
 import { Select, type SelectOption } from './ui/Select';
 import { SegmentedControl } from './ui/SegmentedControl';
 import { DialogSheet } from './ui/DialogSheet';
@@ -128,6 +129,7 @@ export interface SettingsViewProps {
   initialTab?: SettingsTab;
   mobileLayout?: boolean;
   mobileInitialSection?: SettingsTab | null;
+  onMobileSectionChange?: (section: SettingsTab | null) => void;
   updateState: UpdateState;
   hasUpdate?: boolean;
   onCheckUpdate: () => void;
@@ -144,6 +146,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   initialTab = 'appearance',
   mobileLayout = false,
   mobileInitialSection = null,
+  onMobileSectionChange,
   updateState,
   hasUpdate = false,
   onCheckUpdate,
@@ -178,6 +181,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setTab(mobileInitialSection);
     }
   }, [mobileInitialSection]);
+
+  useBackHandler(
+    useVerticalNav && mobileSection !== null,
+    () => {
+      setMobileSection(null);
+      setNotice(null);
+      onMobileSectionChange?.(null);
+    },
+    BACK_PRIORITY.SUBVIEW
+  );
 
   useEffect(() => {
     const incomingJson = JSON.stringify(settings);
@@ -491,6 +504,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onClick={() => {
                 setTab(key);
                 setMobileSection(key);
+                onMobileSectionChange?.(key);
                 setNotice(null);
               }}
             >
@@ -526,6 +540,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             className="mg-msettings-back"
             onClick={() => {
               setMobileSection(null);
+              onMobileSectionChange?.(null);
               setNotice(null);
             }}
           >

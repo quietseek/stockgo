@@ -46,6 +46,7 @@ import {
 } from './services/marketService';
 import { computePortfolioSummary } from './engine/ledger';
 import { formatMoney, formatPercent, formatPrice, normalizeSymbolKey } from './utils/format';
+import { BACK_PRIORITY, useBackHandler } from './utils/mobileBack';
 import {
   buildMarketBriefingPrompt,
   buildPortfolioReviewPrompt,
@@ -170,6 +171,7 @@ export function App() {
 
   const [toast, setToast] = useState('');
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastBackExitPromptRef = useRef<number>(0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const pendingMetaRef = useRef<PendingTurnMeta | null>(null);
   const streamingTargetKeyRef = useRef<string>('__global__');
@@ -234,6 +236,66 @@ export function App() {
     toastTimerRef.current = setTimeout(() => setToast(''), 2800);
   }, []);
 
+  // Reset double-back exit timer whenever mobile navigation or modal state changes
+  useEffect(() => {
+    lastBackExitPromptRef.current = 0;
+  }, [mobileTab, mobileDetailOpen, mobileSettingsSection, searchOpen, imageImportOpen, txModalOpen, aboutOpen, searchText]);
+
+  // Mobile hardware / edge-swipe back navigation stack
+  useBackHandler(
+    mobileMode && imageImportOpen,
+    () => {
+      setImageImportOpen(false);
+      setPastedImageFile(null);
+    },
+    BACK_PRIORITY.MODAL
+  );
+  useBackHandler(
+    mobileMode && searchOpen,
+    () => {
+      setSearchOpen(false);
+      setSearchModalKeyword('');
+    },
+    BACK_PRIORITY.MODAL
+  );
+  useBackHandler(
+    mobileMode && txModalOpen,
+    () => {
+      setTxModalOpen(false);
+    },
+    BACK_PRIORITY.MODAL
+  );
+  useBackHandler(
+    mobileMode && mobileDetailOpen,
+    () => {
+      setMobileDetailOpen(false);
+    },
+    BACK_PRIORITY.SUBVIEW
+  );
+  useBackHandler(
+    mobileMode,
+    () => {
+      if (mobileTab !== 'market') {
+        setMobileSettingsSection(null);
+        setMobileTab('market');
+        return true;
+      }
+      if (searchText) {
+        setSearchText('');
+        return true;
+      }
+      const now = Date.now();
+      if (now - lastBackExitPromptRef.current < 2000) {
+        lastBackExitPromptRef.current = 0;
+        return false;
+      }
+      lastBackExitPromptRef.current = now;
+      showToast('再按一次返回退出应用');
+      return true;
+    },
+    BACK_PRIORITY.ROOT
+  );
+
   // Online update check (MarkGo-style 6h background cache + manual refresh)
   const checkUpdate = useCallback(
     async (manual = true) => {
@@ -257,12 +319,13 @@ export function App() {
 
   const autoCheckEnabled = appState ? appState.settings.autoCheckUpdate !== false : false;
   useEffect(() => {
-    if (!appState || mobileMode || !autoCheckEnabled) return;
+    if (!appState || !autoCheckEnabled) return;
     const run = async () => {
       const r = await checkUpdate(false);
       if (r.ok && r.hasUpdate) {
+        const entry = mobileMode ? '「设置 → 关于」' : '「关于」';
         showToast(
-          `发现新版本 v${r.latest}，${r.installable ? '可在「关于」中一键更新' : '可在「关于」中前往下载'}`
+          `发现新版本 v${r.latest}，${r.installable ? `可在${entry}中一键更新` : `可在${entry}中前往下载`}`
         );
       }
     };
@@ -1297,6 +1360,7 @@ export function App() {
               initialTab={settingsInitialTab}
               mobileLayout
               mobileInitialSection={mobileSettingsSection}
+              onMobileSectionChange={setMobileSettingsSection}
               updateState={updateState}
               hasUpdate={hasUpdate}
               onCheckUpdate={() => void checkUpdate(true)}

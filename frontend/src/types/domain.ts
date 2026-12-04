@@ -111,7 +111,14 @@ export interface UpdateCheck {
 }
 
 export interface UpdateProgress {
-  phase: 'download' | 'install' | string;
+  phase:
+    | 'download'
+    | 'install'
+    | 'permission'
+    | 'permission_denied'
+    | 'installer_opened'
+    | 'installer_failed'
+    | string;
   received: number;
   total: number;
 }

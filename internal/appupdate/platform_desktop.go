@@ -42,22 +42,31 @@ func relaunchUpdatedApp() {
 	}
 }
 
-func runPlatformInstall(kind update.Kind, dest string) (bool, error) {
+func prepareDownloadDest(filename string) (string, func(), error) {
+	dir, err := os.MkdirTemp("", "stockgo-update-")
+	if err != nil {
+		return "", nil, err
+	}
+	dest := filepath.Join(dir, filepath.Base(filename))
+	return dest, func() { _ = os.RemoveAll(dir) }, nil
+}
+
+func runPlatformInstall(kind update.Kind, dest string) (bool, bool, error) {
 	switch kind {
 	case update.KindWindows:
-		return false, installWindows(dest)
+		return true, false, installWindows(dest)
 	case update.KindMac:
 		if err := installMac(dest); err != nil {
-			return false, err
+			return false, false, err
 		}
-		return true, nil
+		return true, true, nil
 	case update.KindDeb:
 		if out, err := exec.Command("pkexec", "dpkg", "-i", dest).CombinedOutput(); err != nil {
-			return false, fmt.Errorf("安装失败：%s", strings.TrimSpace(string(out)+" "+err.Error()))
+			return false, false, fmt.Errorf("安装失败：%s", strings.TrimSpace(string(out)+" "+err.Error()))
 		}
-		return true, nil
+		return true, true, nil
 	default:
-		return false, errors.New("当前安装方式不支持自动更新，请前往下载页手动安装")
+		return false, false, errors.New("当前安装方式不支持自动更新，请前往下载页手动安装")
 	}
 }
 

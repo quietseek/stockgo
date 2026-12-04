@@ -3,4 +3,7 @@
     <!-- Camera captures are written here and shared with the camera app via the
          FileProvider. -->
     <cache-path name="captures" path="captures/" />
+    <!-- Downloaded APK updates are written here by Go and handed off to the
+         Android package installer via FileProvider. -->
+    <files-path name="updates" path="updates/" />
 </paths>

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
+import { BACK_PRIORITY, useBackHandler } from '../../utils/mobileBack';
 
 interface DialogSheetProps {
   open: boolean;
@@ -27,6 +28,8 @@ export const DialogSheet: React.FC<DialogSheetProps> = ({
   children,
 }) => {
   const dragStartYRef = useRef<number | null>(null);
+
+  useBackHandler(open, onClose, BACK_PRIORITY.MODAL);
 
   useEffect(() => {
     if (!open) return;
