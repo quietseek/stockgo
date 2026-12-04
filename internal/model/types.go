@@ -178,6 +178,29 @@ type AppSettings struct {
 	ActiveProviderID   string            `json:"activeProviderId"`
 	VisionProviderID   string            `json:"visionProviderId"`
 	InvestorProfile    *InvestorProfile  `json:"investorProfile,omitempty"`
+	BriefingSchedule   *BriefingSchedule `json:"briefingSchedule,omitempty"`
+}
+
+// BriefingSchedule configures daily morning & market-close AI briefing prompts.
+type BriefingSchedule struct {
+	Enabled         bool   `json:"enabled"`
+	MorningTime     string `json:"morningTime"` // HH:MM, e.g. "09:15"
+	CloseTime       string `json:"closeTime"`   // HH:MM, e.g. "15:15"
+	LastMorningDate string `json:"lastMorningDate,omitempty"`
+	LastCloseDate   string `json:"lastCloseDate,omitempty"`
+}
+
+// AlertRule defines a user-configured price, intraday move, cost-line, or portfolio drawdown alert.
+type AlertRule struct {
+	ID              string  `json:"id"`
+	Symbol          string  `json:"symbol"`
+	Name            string  `json:"name"`
+	Kind            string  `json:"kind"` // "price_above" | "price_below" | "change_up_pct" | "change_down_pct" | "below_cost" | "portfolio_drawdown_pct"
+	Threshold       float64 `json:"threshold"`
+	Enabled         bool    `json:"enabled"`
+	Note            string  `json:"note,omitempty"`
+	LastTriggeredAt string  `json:"lastTriggeredAt,omitempty"`
+	CreatedAt       string  `json:"createdAt,omitempty"`
 }
 
 // InsightBlock persists a single chronological timeline item (thought/text/tool/plan) in an AI insight.
@@ -213,6 +236,7 @@ type AppState struct {
 	Transactions []Transaction   `json:"transactions"`
 	Settings     AppSettings     `json:"settings"`
 	Insights     []InsightRecord `json:"insights"`
+	Alerts       []AlertRule     `json:"alerts"`
 }
 
 // DetectedAgent describes an ACP-compatible CLI found on the local machine.

@@ -9,6 +9,9 @@ import type {
   WatchlistItem,
 } from '../types/domain';
 import type { TradeBehaviorReport, TradeImpactSimulation } from '../engine/tradeAnalytics';
+import type { TriggeredAlertEvent } from '../engine/alertEngine';
+import type { PortfolioLookthroughReport } from '../engine/lookthrough';
+import type { AttachedReportDoc } from './docReader';
 import { formatMoney, formatPercent, formatPrice, marketLabel, normalizeSymbolKey } from './format';
 
 const STYLE_LABELS: Record<string, string> = {
@@ -471,4 +474,142 @@ export function buildInlineCardExplainPrompt(params: {
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+export function buildAnomalyAttributionPrompt(params: {
+  event: TriggeredAlertEvent;
+  quote?: LiveQuote;
+  position?: PositionMetrics;
+  investorProfile?: InvestorProfile | null;
+  mcpAttached: boolean;
+}): string {
+  const { event, quote, position, investorProfile, mcpAttached } = params;
+  const profileCtx = formatInvestorProfileContext(investorProfile);
+
+  return [
+    `我的盯盘预警/异动监控刚刚触发，请帮我做一次快速的 **「盘中异动 AI 归因」**：`,
+    '',
+    `- 触发事件: **${event.headline}**`,
+    `- 事件详情: ${event.detail}`,
+    event.symbol ? `- 标的: ${event.name} (${event.symbol})` : '- 范围: 持仓组合整体',
+    quote
+      ? `- 最新行情: ${formatPrice(quote.price)} ${quote.currency} (${formatPercent(quote.changePercent)}) | 成交额 ${quote.amount > 0 ? quote.amount.toFixed(0) : '--'}`
+      : '',
+    position?.hasPosition
+      ? `- 我的持仓: ${position.shares} 股 | 成本 ${formatPrice(position.avgCost)} | 浮盈亏 ${formatPercent(position.unrealizedPnlPct)} | 仓位 ${position.weightPct.toFixed(1)}%`
+      : '',
+    ...(profileCtx ? ['', profileCtx] : []),
+    '',
+    '请用精炼的篇幅直接给出：',
+    '1. **异动主因（Why is it moving?）**：结合最新公告/快讯与所属板块走势，用 2~3 句话说明可能诱因',
+    '2. **性质定性**：属于基本面/事件催化、板块联动、还是纯情绪/流动性波动？',
+    '3. **当下应对建议**：结合我的持仓成本给出“观察不动 / 逢高减仓 / 逢低关注 / 严格止损”的清晰建议与关键参考价位。',
+    mcpAttached
+      ? '（请优先调用 `get_stock_news` 和 `get_sector_rank` 核验最新公告、7×24 快讯与板块强弱。）'
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function buildLookthroughReviewPrompt(params: {
+  report: PortfolioLookthroughReport;
+  investorProfile?: InvestorProfile | null;
+}): string {
+  const { report, investorProfile } = params;
+  const profileCtx = formatInvestorProfileContext(investorProfile);
+
+  const rows = report.topExposures.map(
+    (e) =>
+      `| ${e.name}(${e.code}) | ${formatMoney(e.directValueCNY, 'CNY')} | ${formatMoney(e.indirectValueCNY, 'CNY')} | ${formatMoney(e.totalValueCNY, 'CNY')} | **${e.effectiveWeightPct.toFixed(1)}%** | ${e.sources.map((s) => s.label).join('、')} |`
+  );
+
+  const overlapLines =
+    report.overlappingExposures.length > 0
+      ? report.overlappingExposures.map(
+          (o) =>
+            `- ⚠️ **${o.name} (${o.code})**：穿透后合计占总仓位 **${o.effectiveWeightPct.toFixed(1)}%**（来自 ${o.sources.length} 个持仓：${o.sources.map((s) => s.label).join(' + ')}）`
+        )
+      : ['- 暂未发现明显的跨基金/个股重复重仓重叠。'];
+
+  return [
+    '请基于以下「股票 + ETF + 公募基金底层持仓穿透」统计结果，帮我做一次真实的隐性风险体检：',
+    '',
+    '### 1. 资产穿透概况',
+    `- 持仓总市值: ${formatMoney(report.totalPortfolioCNY, 'CNY')}`,
+    `- 直接个股持仓: ${formatMoney(report.directStockValueCNY, 'CNY')} | 基金/ETF 持仓: ${formatMoney(report.fundAndEtfValueCNY, 'CNY')}（已穿透 ${report.parsedFundCount} 只基金前十大重仓）`,
+    '',
+    '### 2. 穿透后真实前十大底层标的暴露',
+    '| 底层标的 | 直接持有 | 基金间接穿透 | 穿透合计 | 真实占组合比 | 持仓来源 |',
+    '| --- | --- | --- | --- | --- | --- |',
+    ...(rows.length > 0 ? rows : ['| 暂无可穿透持仓 | - | - | - | - | - |']),
+    '',
+    '### 3. 隐性重叠提示',
+    ...overlapLines,
+    ...(profileCtx ? ['', profileCtx] : []),
+    '',
+    '### 请给出穿透风控建议',
+    '1. **隐性集中度评估**：合并基金重仓后，哪些单一标的或行业实际上已经“明分散、暗重仓”？是否突破我的单票仓位红线？',
+    '2. **组合去冗余建议**：哪些基金与个股高度重叠，可以通过替换或减仓提升真正的风险分散度？',
+  ].join('\n');
+}
+
+export function buildReportDocSummaryPrompt(params: {
+  doc: AttachedReportDoc;
+  userQuestion: string;
+  item?: WatchlistItem | null;
+  quote?: LiveQuote;
+  position?: PositionMetrics;
+  investorProfile?: InvestorProfile | null;
+}): string {
+  const { doc, userQuestion, item, quote, position, investorProfile } = params;
+  const profileCtx = formatInvestorProfileContext(investorProfile);
+
+  return [
+    userQuestion.trim()
+      ? `用户针对上传文档《${doc.name}》的提问：${userQuestion.trim()}`
+      : `请作为资深行业研究员，速读并深度解读我上传的财报/公告/研报文档《**${doc.name}**》：`,
+    '',
+    item
+      ? `### 关联标的与我的持仓\n- 标的: ${item.name} (${item.symbol})${quote ? ` | 现价 ${formatPrice(quote.price, item.assetType)} (${formatPercent(quote.changePercent)})` : ''}${position?.hasPosition ? `\n- 我的持仓: ${position.shares} 股 | 成本 ${formatPrice(position.avgCost, item.assetType)} | 浮盈亏 ${formatPercent(position.unrealizedPnlPct)}` : '\n- 当前为观察标的（未持仓）'}`
+      : '',
+    ...(profileCtx ? ['', profileCtx] : []),
+    '',
+    '### 文档正文内容',
+    '```text',
+    doc.text,
+    '```',
+    '',
+    '### 请结构化输出速读结论',
+    '1. **3 句话核心要点**（业绩/观点/事件定性）',
+    '2. **超预期点与低于预期/隐忧点**（尽量提炼具体数字或同比环比变化）',
+    '3. **对当前持仓/操作的具体影响与跟踪指标**',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function buildScheduledBriefingPrompt(params: {
+  kind: 'morning' | 'close';
+  indices: LiveQuote[];
+  watchlist: WatchlistItem[];
+  quotes: Record<string, LiveQuote>;
+  summary: PortfolioSummary;
+  mcpAttached: boolean;
+  investorProfile?: InvestorProfile | null;
+}): string {
+  const { kind, indices, watchlist, quotes, summary, mcpAttached, investorProfile } = params;
+  const base = buildMarketBriefingPrompt({
+    indices,
+    watchlist,
+    quotes,
+    summary,
+    mcpAttached,
+    investorProfile,
+  });
+  const prefix =
+    kind === 'morning'
+      ? '【定时任务 · 每日盘前早报】请重点汇总隔夜美股/港股情绪、汇率与外盘映射，指出今日开盘最值得盯紧的持仓与观察位。\n\n'
+      : '【定时任务 · 每日收盘复盘】请重点复盘今日组合盈亏归因、领涨领跌主线板块及明日应对预案。\n\n';
+  return prefix + base;
 }

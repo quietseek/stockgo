@@ -1,6 +1,7 @@
 import React from 'react';
-import { Eye, EyeOff, Maximize2, Pin, RefreshCw } from 'lucide-react';
+import { Bell, Eye, EyeOff, Maximize2, Pin, RefreshCw, Sparkles } from 'lucide-react';
 import type { LiveQuote, PortfolioSummary, WatchlistItem } from '../types/domain';
+import type { TriggeredAlertEvent } from '../engine/alertEngine';
 import {
   formatMoney,
   formatPercent,
@@ -15,6 +16,7 @@ interface MiniWidgetViewProps {
   watchlist: WatchlistItem[];
   quotes: Record<string, LiveQuote>;
   summary: PortfolioSummary;
+  topAlert?: TriggeredAlertEvent | null;
   hideAmounts: boolean;
   alwaysOnTop: boolean;
   refreshing: boolean;
@@ -22,6 +24,7 @@ interface MiniWidgetViewProps {
   onTogglePin: () => void;
   onRefresh: () => void;
   onExpand: (symbol?: string) => void;
+  onExplainAlertAI?: (ev: TriggeredAlertEvent) => void;
   onClose: () => void;
   onMinimise: () => void;
 }
@@ -31,6 +34,7 @@ export const MiniWidgetView: React.FC<MiniWidgetViewProps> = ({
   watchlist,
   quotes,
   summary,
+  topAlert,
   hideAmounts,
   alwaysOnTop,
   refreshing,
@@ -38,6 +42,7 @@ export const MiniWidgetView: React.FC<MiniWidgetViewProps> = ({
   onTogglePin,
   onRefresh,
   onExpand,
+  onExplainAlertAI,
   onClose,
   onMinimise,
 }) => {
@@ -96,6 +101,60 @@ export const MiniWidgetView: React.FC<MiniWidgetViewProps> = ({
           );
         })}
       </div>
+
+      {/* Live Anomaly / Alert AI Attribution Strip */}
+      {topAlert && onExplainAlertAI && (
+        <button
+          type="button"
+          className="glass-card"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 6,
+            padding: '6px 9px',
+            borderRadius: 10,
+            border: '1px solid var(--up)',
+            background: 'var(--up-soft)',
+            cursor: 'pointer',
+            width: '100%',
+            textAlign: 'left',
+          }}
+          onClick={() => onExplainAlertAI(topAlert)}
+          title="点击展开并用 AI 归因异动原因"
+        >
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              fontSize: 11,
+              fontWeight: 600,
+              color: 'var(--up)',
+              minWidth: 0,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <Bell size={11.5} style={{ flexShrink: 0 }} />
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{topAlert.headline}</span>
+          </span>
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 3,
+              fontSize: 10.5,
+              fontWeight: 600,
+              color: 'var(--accent)',
+              flexShrink: 0,
+            }}
+          >
+            <Sparkles size={11} /> 归因
+          </span>
+        </button>
+      )}
 
       {/* Compact Watchlist Card */}
       <div className="glass-card mini-list">

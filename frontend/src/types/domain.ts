@@ -171,6 +171,34 @@ export interface ACPConfig {
   autoApproveReadTools: boolean;
 }
 
+export interface BriefingSchedule {
+  enabled: boolean;
+  morningTime: string;
+  closeTime: string;
+  lastMorningDate?: string;
+  lastCloseDate?: string;
+}
+
+export type AlertRuleKind =
+  | 'price_above'
+  | 'price_below'
+  | 'change_up_pct'
+  | 'change_down_pct'
+  | 'below_cost'
+  | 'portfolio_drawdown_pct';
+
+export interface AlertRule {
+  id: string;
+  symbol: string;
+  name: string;
+  kind: AlertRuleKind;
+  threshold: number;
+  enabled: boolean;
+  note?: string;
+  lastTriggeredAt?: string;
+  createdAt?: string;
+}
+
 export interface AppSettings {
   theme: 'dark' | 'light';
   colorScheme: 'cn' | 'us';
@@ -186,6 +214,7 @@ export interface AppSettings {
   activeProviderId: string;
   visionProviderId: string;
   investorProfile?: InvestorProfile;
+  briefingSchedule?: BriefingSchedule;
 }
 
 export type InsightScope =
@@ -218,6 +247,7 @@ export interface AppState {
   transactions: Transaction[];
   settings: AppSettings;
   insights: InsightRecord[];
+  alerts?: AlertRule[];
 }
 
 export interface DetectedAgent {

@@ -26,11 +26,12 @@
 - 自动推算 **移动加权成本价、摊薄成本价、当日预估盈亏（精确区分隔夜持仓与当日买卖）、持有浮盈亏、累计已实现盈亏、仓位占比与清仓归档**。
 - 支持 **CNY / HKD / USD** 多币种持仓，按实时参考或自定义汇率折算为人民币总览。
 
-### 4. 统一 AI 供应商与行情分析
+### 4. 统一 AI 供应商与全链路智能投研
 
-- **云端 HTTP API（桌面端 + 移动端）**：支持 **OpenAI 兼容 API**（OpenAI / DeepSeek / Kimi / Ollama 等）、**Anthropic (Claude)** 与 **Gemini API**，内置 5 项只读行情工具（`search_stock`、`get_quotes`、`get_kline`、`get_fund_flow`、`get_market_indices`）供模型按需查数。
-- **本地 ACP Agent（桌面端，`coder/acp-go-sdk`）**：Go 后端作为标准 ACP Client，内置 **Claude Code、Codex、Gemini CLI、OpenCode、Qwen Code、GitHub Copilot、Goose** 等单行命令预设与自定义命令支持，并可在会话中自动挂载 **`stock-sdk` MCP Server**。
-- **分析工作台**：内置 **单股诊断**、**持仓组合复盘**、**今日盘面速报** 一键场景及多轮自由对话，支持流式 Markdown 输出、可折叠思考过程、工具调用入参/结果详情追踪、交互式权限确认与分析记录归档。
+- **云端 HTTP API（桌面端 + 移动端）**：支持 **OpenAI 兼容 API**（OpenAI / DeepSeek / Kimi / Ollama 等）、**Anthropic (Claude)** 与 **Gemini API**，内置 9 项只读投研工具（`search_stock`、`get_quotes`、`get_kline`、`get_fund_flow`、`get_market_indices`、`get_stock_news`、`get_financial_summary`、`get_sector_rank`、`get_fund_holdings`）供模型按需核验行情、财务、公告快讯、板块强弱与基金重仓。
+- **本地 ACP Agent（桌面端，`coder/acp-go-sdk`）**：Go 后端作为标准 ACP Client，内置 **Claude Code、Codex、Gemini CLI、OpenCode、Qwen Code、GitHub Copilot、Goose** 等单行命令预设与自定义命令支持，自动挂载 **`stock-sdk` MCP Server** 并同步个人投资画像至 `AGENTS.md`。
+- **分析工作台与图表联动**：内置 **单股诊断（支持 AI 关键支撑/阻力/止损/目标位一键画到 K 线图）**、**持仓组合复盘**、**今日盘面速报**、**交易行为体检**、**买入逻辑回溯** 及多轮自由对话；盘口/筹码/资金流/基金卡片均配备局部「AI 解读」微入口，并支持 **受控动作确认卡片**（一句话加自选、记流水、设预警，需人工确认后写入）与 **财报/研报文档速读**（TXT / MD / PDF）。
+- **AI 投研工具箱与主动盯盘**：集成 **多标的横向 PK**、**自然语言选股（基于 `stock-sdk/screener`）**、**轻量策略回测（双均线 / RSI / 布林带 / 定投）**、**股票+ETF+基金底层持仓穿透体检**、**自定义预警规则与盘中异动 AI 归因（含桌面迷你小窗联动）**，以及 **个人投资风格画像**、**记账前成本/仓位影响试算** 与 **每日早报/收盘复盘定时提醒**。
 - **AI 持仓截图识别导入**：上传券商或基金 App 的持仓/交割单截图，通过多模态模型提取标的、份额与成本并自动匹配 `stock-sdk` 代码，确认后一键批量导入。
 
 ### 5. 应用内在线更新

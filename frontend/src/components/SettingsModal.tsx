@@ -19,6 +19,7 @@ import {
 import {
   ACP_AGENT_PRESETS,
   type AppSettings,
+  type BriefingSchedule,
   type DetectedEnvironment,
   type InvestorProfile,
   type InvestorStyle,
@@ -310,6 +311,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             maxSingleWeightPct: prev.investorProfile?.maxSingleWeightPct ?? 25,
             stopLossRule: prev.investorProfile?.stopLossRule ?? '',
             customPrompt: prev.investorProfile?.customPrompt ?? '',
+            ...patch,
+          },
+        }),
+        immediate
+      );
+    },
+    [commit]
+  );
+
+  const briefingSchedule: BriefingSchedule = draft.briefingSchedule ?? {
+    enabled: false,
+    morningTime: '09:15',
+    closeTime: '15:15',
+  };
+
+  const updateBriefingSchedule = useCallback(
+    (patch: Partial<BriefingSchedule>, immediate = false) => {
+      commit(
+        (prev) => ({
+          ...prev,
+          briefingSchedule: {
+            enabled: prev.briefingSchedule?.enabled ?? false,
+            morningTime: prev.briefingSchedule?.morningTime || '09:15',
+            closeTime: prev.briefingSchedule?.closeTime || '15:15',
+            lastMorningDate: prev.briefingSchedule?.lastMorningDate,
+            lastCloseDate: prev.briefingSchedule?.lastCloseDate,
             ...patch,
           },
         }),
@@ -1225,6 +1252,46 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onChange={(e) => updateInvestorProfile({ customPrompt: e.target.value })}
               />
             </div>
+
+            {/* Section 4: Scheduled Morning / Market Close AI Briefings */}
+            <div className="mg-settings-title" style={{ marginTop: 12 }}>
+              定时早晚报提醒
+            </div>
+
+            <div className="mg-setting-row">
+              <div className="mg-setting-label">
+                <strong>开启每日早报 / 收盘复盘提示</strong>
+                <span>到达设定时间后在主界面展示一键生成入口</span>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(briefingSchedule.enabled)}
+                onChange={(e) => updateBriefingSchedule({ enabled: e.target.checked }, true)}
+              />
+            </div>
+
+            {briefingSchedule.enabled && (
+              <div className="field-grid">
+                <div className="field">
+                  <label>盘前早报时间</label>
+                  <input
+                    type="time"
+                    className="input num"
+                    value={briefingSchedule.morningTime || '09:15'}
+                    onChange={(e) => updateBriefingSchedule({ morningTime: e.target.value }, true)}
+                  />
+                </div>
+                <div className="field">
+                  <label>收盘复盘时间</label>
+                  <input
+                    type="time"
+                    className="input num"
+                    value={briefingSchedule.closeTime || '15:15'}
+                    onChange={(e) => updateBriefingSchedule({ closeTime: e.target.value }, true)}
+                  />
+                </div>
+              </div>
+            )}
           </div>
         )}
 

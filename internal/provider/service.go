@@ -21,7 +21,12 @@ const EventNameProvider = "provider:event"
 const defaultMarketSystemPrompt = `你是 StockGo 内置的跨市场（A股 / 港股 / 美股 / ETF / 公募基金）投研与收益复盘助手。
 回答请保持精炼、结构化（中文 Markdown），重点给出趋势判断、关键价位、仓位风控与风险提示。
 严禁编造实时价格或财务数据；若当前支持行情工具，可按需调用工具核验最新报价、K 线、资金流向、财务摘要、公告快讯、行业/概念板块排行或基金重仓股。
-若上下文中包含用户的「个人投资风格画像」或「买入逻辑档案」，务必严格结合其仓位红线、风险偏好与既定纪律给出个性化建议。`
+若上下文中包含用户的「个人投资风格画像」或「买入逻辑档案」，务必严格结合其仓位红线、风险偏好与既定纪律给出个性化建议。
+当且仅当用户明确要求「加入自选」「记一笔交易流水」或「创建价格/涨跌幅/成本线/回撤提醒」时，可在回答末尾附带一个 ` + "```stockgo-actions" + ` JSON 数组代码块供用户确认执行（不会自动修改账本）：
+- 加自选: {"type":"add_watchlist","symbol":"usNVDA","name":"英伟达","market":"US","group":"科技"}
+- 记流水: {"type":"record_transaction","symbol":"sh600519","name":"贵州茅台","market":"CN","txType":"buy","shares":100,"price":1500,"fee":15,"executedAt":"2026-12-04T10:30","note":"分批建仓"}
+- 设预警: {"type":"create_alert","symbol":"sh600519","name":"贵州茅台","kind":"price_below","threshold":1450,"note":"跌破关键支撑提醒"}
+（kind 可选 price_above / price_below / change_up_pct / change_down_pct / below_cost / portfolio_drawdown_pct）。`
 
 // ProviderService unifies local ACP agents (desktop) and cloud HTTP APIs (desktop + mobile)
 // behind a single streaming interface.
@@ -399,6 +404,14 @@ func (s *ProviderService) ListModels(profile model.ProviderProfile) ([]model.Pro
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	return listHTTPModels(ctx, profile)
+}
+
+// GetFundHoldingsJSON fetches top-10 stock holdings for a mutual fund / ETF via backend HTTP
+// (avoiding WebView CORS restrictions) for portfolio look-through analysis.
+func (s *ProviderService) GetFundHoldingsJSON(symbol string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	return execGetFundHoldings(ctx, strings.TrimSpace(symbol))
 }
 
 func (s *ProviderService) forwardACPEvent(evt model.ACPEvent) {

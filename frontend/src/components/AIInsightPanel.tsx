@@ -3,10 +3,13 @@ import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   ArrowUp,
+  Bell,
   Brain,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  FileText,
   History,
   LineChart,
   Loader2,
@@ -19,6 +22,7 @@ import {
   SquarePen,
   Trash2,
   Wrench,
+  X,
 } from 'lucide-react';
 import type {
   AssistantBlock,
@@ -38,8 +42,46 @@ import {
   PRICE_LEVEL_META,
   stripPriceLevelsFence,
 } from '../utils/priceLevels';
+import {
+  extractActionProposalsFromMarkdown,
+  stripActionProposalsFence,
+  type AIActionProposal,
+} from '../utils/actionProposals';
+import { readReportDocumentFile, type AttachedReportDoc } from '../utils/docReader';
+import { ALERT_KIND_LABELS } from '../engine/alertEngine';
 import type { QuantToolTab } from './AIQuantToolsModal';
 import { MarkdownContent } from './ui/MarkdownContent';
+
+function cleanAssistantMarkdown(text: string): string {
+  return stripActionProposalsFence(stripPriceLevelsFence(text));
+}
+
+function describeActionProposal(act: AIActionProposal): { badge: string; title: string; detail: string } {
+  if (act.type === 'add_watchlist') {
+    return {
+      badge: '加自选',
+      title: `${act.name} (${act.symbol})`,
+      detail: `市场 ${act.market}${act.group ? ` · 分组「${act.group}」` : ''}`,
+    };
+  }
+  if (act.type === 'record_transaction') {
+    const dir =
+      act.txType === 'buy' ? '买入' : act.txType === 'sell' ? '卖出' : act.txType === 'dividend' ? '分红' : '税费';
+    return {
+      badge: `记${dir}`,
+      title: `${act.name} (${act.symbol})`,
+      detail:
+        act.txType === 'buy' || act.txType === 'sell'
+          ? `${act.shares} 股 @ ${act.price} ${act.currency} · 费用 ${act.fee} · ${act.executedAt.replace('T', ' ')}`
+          : `金额 ${act.amount || act.fee} ${act.currency} · ${act.executedAt.replace('T', ' ')}`,
+    };
+  }
+  return {
+    badge: '设预警',
+    title: `${act.name}${act.symbol ? ` (${act.symbol})` : ''}`,
+    detail: `${ALERT_KIND_LABELS[act.kind]} ${act.threshold > 0 ? act.threshold : ''}${act.note ? ` · ${act.note}` : ''}`,
+  };
+}
 
 interface AIInsightPanelProps {
   providers: ProviderProfile[];
@@ -58,6 +100,12 @@ interface AIInsightPanelProps {
   onQuickThesisReview?: () => void;
   onOpenQuantTools?: (tab: QuantToolTab) => void;
   onApplyPriceLevels?: (levels: PriceLevel[]) => void;
+  onExecuteActionProposal?: (action: AIActionProposal) => Promise<void> | void;
+  onSendReportDoc?: (doc: AttachedReportDoc, question: string) => void;
+  activeAlertCount?: number;
+  pendingBriefing?: 'morning' | 'close' | null;
+  onTriggerScheduledBriefing?: (kind: 'morning' | 'close') => void;
+  onDismissScheduledBriefing?: () => void;
   onSendMessage: (text: string, includeSelectedContext: boolean) => void;
   onCancelPrompt: () => void;
   onNewSession: () => void;
@@ -186,7 +234,7 @@ const TimelineBlocks: React.FC<{ blocks: AssistantBlock[] }> = ({ blocks }) => (
       }
       return (
         <div key={block.id} className="ai-markdown">
-          <MarkdownContent>{stripPriceLevelsFence(block.text)}</MarkdownContent>
+          <MarkdownContent>{cleanAssistantMarkdown(block.text)}</MarkdownContent>
         </div>
       );
     })}
@@ -210,6 +258,12 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
   onQuickThesisReview,
   onOpenQuantTools,
   onApplyPriceLevels,
+  onExecuteActionProposal,
+  onSendReportDoc,
+  activeAlertCount = 0,
+  pendingBriefing = null,
+  onTriggerScheduledBriefing,
+  onDismissScheduledBriefing,
   onSendMessage,
   onCancelPrompt,
   onNewSession,
@@ -225,10 +279,14 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
   const [showHistory, setShowHistory] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<'current' | 'all'>('current');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [attachedDoc, setAttachedDoc] = useState<AttachedReportDoc | null>(null);
+  const [docError, setDocError] = useState('');
+  const [actionStates, setActionStates] = useState<Record<string, 'done' | 'dismissed' | 'busy'>>({});
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const docInputRef = useRef<HTMLInputElement | null>(null);
 
   useBackHandler(menuOpen, () => setMenuOpen(false), BACK_PRIORITY.OVERLAY);
   useBackHandler(showHistory, () => setShowHistory(false), BACK_PRIORITY.SUBVIEW);
@@ -278,11 +336,35 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
 
   const handleSubmit = () => {
     const trimmed = input.trim();
-    if (!trimmed || providerStatus.busy) return;
+    if (providerStatus.busy) return;
+    if (attachedDoc && onSendReportDoc) {
+      onSendReportDoc(attachedDoc, trimmed);
+      setAttachedDoc(null);
+      setDocError('');
+      setInput('');
+      if (textareaRef.current) {
+        textareaRef.current.style.height = 'auto';
+      }
+      return;
+    }
+    if (!trimmed) return;
     onSendMessage(trimmed, includeContext);
     setInput('');
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
+    }
+  };
+
+  const handleSelectReportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setDocError('');
+    try {
+      const parsed = await readReportDocumentFile(file);
+      setAttachedDoc(parsed);
+    } catch (err) {
+      setDocError(err instanceof Error ? err.message : '读取文档失败');
     }
   };
 
@@ -456,9 +538,56 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
                     >
                       策略回测
                     </button>
+                    <button
+                      type="button"
+                      className="mg-pill-btn"
+                      disabled={providerStatus.busy}
+                      onClick={() => onOpenQuantTools('lookthrough')}
+                    >
+                      持仓穿透
+                    </button>
+                    <button
+                      type="button"
+                      className="mg-pill-btn"
+                      disabled={providerStatus.busy}
+                      onClick={() => onOpenQuantTools('alerts')}
+                    >
+                      预警异动{activeAlertCount > 0 ? ` (${activeAlertCount})` : ''}
+                    </button>
                   </>
                 )}
               </div>
+
+              {pendingBriefing && onTriggerScheduledBriefing && (
+                <div
+                  className="mg-provider-editor"
+                  style={{ marginTop: 6, maxWidth: 360, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
+                >
+                  <span style={{ fontSize: 12, fontWeight: 500 }}>
+                    {pendingBriefing === 'morning' ? '🌅 今日盘前早报时间已到' : '🌇 今日收盘复盘时间已到'}
+                  </span>
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      disabled={providerStatus.busy}
+                      onClick={() => onTriggerScheduledBriefing(pendingBriefing)}
+                    >
+                      一键生成
+                    </button>
+                    {onDismissScheduledBriefing && (
+                      <button
+                        type="button"
+                        className="mg-icon-btn"
+                        onClick={onDismissScheduledBriefing}
+                        title="稍后"
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {providerStatus.lastError && (
                 <div
@@ -492,6 +621,10 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
                   turn.role === 'assistant' && !turn.streaming && selectedItem && onApplyPriceLevels
                     ? extractPriceLevelsFromMarkdown(fullText, selectedPrice)
                     : [];
+                const detectedActions =
+                  turn.role === 'assistant' && !turn.streaming && onExecuteActionProposal
+                    ? extractActionProposalsFromMarkdown(fullText)
+                    : [];
 
                 return (
                   <div key={turn.id} className={`ai-turn is-${turn.role}`}>
@@ -503,13 +636,92 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
                           <TimelineBlocks blocks={turn.blocks} />
                         ) : turn.content ? (
                           <div className="ai-markdown">
-                            <MarkdownContent>{stripPriceLevelsFence(turn.content)}</MarkdownContent>
+                            <MarkdownContent>{cleanAssistantMarkdown(turn.content)}</MarkdownContent>
                           </div>
                         ) : turn.streaming ? (
                           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)' }}>
                             <Loader2 size={13} className="spin" /> 分析中...
                           </div>
                         ) : null}
+
+                        {detectedActions.length > 0 && onExecuteActionProposal && (
+                          <div
+                            className="mg-provider-editor"
+                            style={{ marginTop: 8, padding: '8px 10px', gap: 6 }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 600 }}>
+                              <ShieldAlert size={13} style={{ color: 'var(--amber)' }} />
+                              <span>待确认操作提案（点击确认后才会写入本地账本）</span>
+                            </div>
+                            {detectedActions.map((act) => {
+                              const actKey = `${turn.id}:${act.id}`;
+                              const st = actionStates[actKey];
+                              const desc = describeActionProposal(act);
+                              return (
+                                <div
+                                  key={actKey}
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: 8,
+                                    padding: '6px 8px',
+                                    borderRadius: 7,
+                                    background: 'var(--surface-1)',
+                                    border: '1px solid var(--border-subtle)',
+                                  }}
+                                >
+                                  <div style={{ minWidth: 0, flex: 1 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                      <span className="mg-tag">{desc.badge}</span>
+                                      <strong style={{ fontSize: 12 }}>{desc.title}</strong>
+                                    </div>
+                                    <div className="num" style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                                      {desc.detail}
+                                    </div>
+                                  </div>
+                                  {st === 'done' ? (
+                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11.5, color: '#16a34a', fontWeight: 600 }}>
+                                      <CheckCircle2 size={13} /> 已执行
+                                    </span>
+                                  ) : st === 'dismissed' ? (
+                                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>已忽略</span>
+                                  ) : (
+                                    <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                                      <button
+                                        type="button"
+                                        className="btn btn-sm btn-primary"
+                                        disabled={st === 'busy'}
+                                        onClick={async () => {
+                                          setActionStates((m) => ({ ...m, [actKey]: 'busy' }));
+                                          try {
+                                            await onExecuteActionProposal(act);
+                                            setActionStates((m) => ({ ...m, [actKey]: 'done' }));
+                                          } catch {
+                                            setActionStates((m) => {
+                                              const cp = { ...m };
+                                              delete cp[actKey];
+                                              return cp;
+                                            });
+                                          }
+                                        }}
+                                      >
+                                        确认执行
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="btn btn-sm btn-ghost"
+                                        onClick={() => setActionStates((m) => ({ ...m, [actKey]: 'dismissed' }))}
+                                      >
+                                        忽略
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
 
                         {detectedLevels.length > 0 && onApplyPriceLevels && selectedItem && (
                           <div
@@ -595,11 +807,62 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
 
       {/* Unified Floating Rounded Composer with Integrated Provider Switcher, New Chat & History */}
       <div className="mg-composer-wrap">
+        {attachedDoc && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              padding: '5px 10px',
+              marginBottom: 6,
+              borderRadius: 8,
+              background: 'var(--accent-soft)',
+              border: '1px solid var(--accent)',
+              fontSize: 11.5,
+            }}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+              <FileText size={12.5} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {attachedDoc.name} ({Math.max(1, Math.round(attachedDoc.text.length / 1000))}k 字
+                {attachedDoc.truncated ? '·已截断' : ''})
+              </span>
+            </span>
+            <button
+              type="button"
+              className="mg-icon-btn"
+              style={{ width: 20, height: 20 }}
+              onClick={() => setAttachedDoc(null)}
+              title="移除文档"
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
+        {docError && (
+          <div style={{ fontSize: 11.5, color: 'var(--up)', marginBottom: 6, padding: '0 4px' }}>
+            {docError}
+          </div>
+        )}
         <div className="mg-composer">
+          <input
+            ref={docInputRef}
+            type="file"
+            accept=".txt,.md,.csv,.json,.pdf"
+            style={{ display: 'none' }}
+            onChange={(e) => void handleSelectReportFile(e)}
+          />
           <textarea
             ref={textareaRef}
             rows={2}
-            placeholder={selectedItem ? `问问 ${selectedItem.name}...` : '输入问题...'}
+            placeholder={
+              attachedDoc
+                ? `针对《${attachedDoc.name}》提问，或直接回车一键速读...`
+                : selectedItem
+                  ? `问问 ${selectedItem.name}，或说“帮我记一笔 / 设提醒”...`
+                  : '输入投研问题，或上传财报/研报文档...'
+            }
             value={input}
             onChange={(e) => {
               setInput(e.target.value);
@@ -755,15 +1018,26 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
             </div>
 
             <div className="mg-composer-right">
+              {onSendReportDoc && (
+                <button
+                  type="button"
+                  className={`mg-composer-tool-btn ${attachedDoc ? 'is-active' : ''}`}
+                  onClick={() => docInputRef.current?.click()}
+                  disabled={providerStatus.busy}
+                  title="上传财报 / 公告 / 研报文档速读 (TXT / MD / PDF)"
+                >
+                  <FileText size={13.5} />
+                </button>
+              )}
               {onOpenQuantTools && (
                 <button
                   type="button"
-                  className="mg-composer-tool-btn"
-                  onClick={() => onOpenQuantTools('compare')}
+                  className={`mg-composer-tool-btn ${activeAlertCount > 0 ? 'is-active' : ''}`}
+                  onClick={() => onOpenQuantTools(activeAlertCount > 0 ? 'alerts' : 'compare')}
                   disabled={providerStatus.busy}
-                  title="AI 投研工具箱（标的 PK / 选股 / 回测）"
+                  title="AI 投研工具箱（标的 PK / 选股 / 回测 / 预警 / 穿透）"
                 >
-                  <SlidersHorizontal size={13.5} />
+                  {activeAlertCount > 0 ? <Bell size={13.5} /> : <SlidersHorizontal size={13.5} />}
                 </button>
               )}
               <button
@@ -797,7 +1071,7 @@ export const AIInsightPanel: React.FC<AIInsightPanelProps> = ({
                 <button
                   type="button"
                   className="mg-send-btn"
-                  disabled={!input.trim()}
+                  disabled={!input.trim() && !attachedDoc}
                   onClick={handleSubmit}
                   title="发送 (Enter)"
                 >

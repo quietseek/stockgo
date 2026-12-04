@@ -6,6 +6,7 @@ import * as ProxyBinding from '../../bindings/stockgo/internal/proxy/proxyservic
 import * as AppUpdateBinding from '../../bindings/stockgo/internal/appupdate/service';
 import pkg from '../../package.json';
 import type {
+  AlertRule as GoAlertRule,
   AppSettings as GoAppSettings,
   BatchImportPayload as GoBatchImportPayload,
   InsightRecord as GoInsightRecord,
@@ -15,6 +16,7 @@ import type {
 } from '../../bindings/stockgo/internal/model/models';
 
 import type {
+  AlertRule,
   AppInfo,
   AppSettings,
   AppState,
@@ -271,6 +273,36 @@ export const backend = {
     return res as unknown as AppState;
   },
 
+  async saveAlertRule(rule: AlertRule): Promise<AppState> {
+    if (!isWailsRuntime()) {
+      const st = getFallbackState();
+      const nextRule: AlertRule = {
+        ...rule,
+        id: rule.id || crypto.randomUUID(),
+        createdAt: rule.createdAt || new Date().toISOString(),
+      };
+      const existing = st.alerts ?? [];
+      const idx = existing.findIndex((a) => a.id === nextRule.id);
+      st.alerts =
+        idx >= 0
+          ? existing.map((a) => (a.id === nextRule.id ? nextRule : a))
+          : [nextRule, ...existing];
+      return saveFallbackState(st);
+    }
+    const res = await PortfolioBinding.SaveAlertRule(rule as unknown as GoAlertRule);
+    return res as unknown as AppState;
+  },
+
+  async deleteAlertRule(id: string): Promise<AppState> {
+    if (!isWailsRuntime()) {
+      const st = getFallbackState();
+      st.alerts = (st.alerts ?? []).filter((a) => a.id !== id);
+      return saveFallbackState(st);
+    }
+    const res = await PortfolioBinding.DeleteAlertRule(id);
+    return res as unknown as AppState;
+  },
+
   async exportStateJSON(): Promise<string> {
     if (!isWailsRuntime()) return JSON.stringify(getFallbackState(), null, 2);
     return PortfolioBinding.ExportStateJSON();
@@ -460,6 +492,13 @@ export const backend = {
         handler(ev.data as ProviderEvent);
       }
     });
+  },
+
+  async getFundHoldingsJSON(symbol: string): Promise<string> {
+    if (!isWailsRuntime()) {
+      return JSON.stringify({ fundCode: symbol, reportDate: '', holdings: [] });
+    }
+    return ProviderBinding.GetFundHoldingsJSON(symbol);
   },
 
   // --- App Info, External Links & Online Update ---

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type {
   AdjustMode,
+  AlertRule,
   AppSettings,
   AppState,
   ChartMode,
@@ -48,14 +49,26 @@ import {
 } from './services/marketService';
 import { computePortfolioSummary } from './engine/ledger';
 import { computeTradeBehaviorReport, type TradeImpactSimulation } from './engine/tradeAnalytics';
+import {
+  detectIntradayAnomalies,
+  evaluateAlertRules,
+  type TriggeredAlertEvent,
+} from './engine/alertEngine';
+import type { PortfolioLookthroughReport } from './engine/lookthrough';
+import type { AIActionProposal } from './utils/actionProposals';
+import type { AttachedReportDoc } from './utils/docReader';
 import { formatMoney, formatPercent, formatPrice, normalizeSymbolKey } from './utils/format';
 import { BACK_PRIORITY, useBackHandler } from './utils/mobileBack';
 import {
+  buildAnomalyAttributionPrompt,
   buildCompareStocksPrompt,
   buildInlineCardExplainPrompt,
+  buildLookthroughReviewPrompt,
   buildMarketBriefingPrompt,
   buildPortfolioReviewPrompt,
   buildPreTradeEvaluationPrompt,
+  buildReportDocSummaryPrompt,
+  buildScheduledBriefingPrompt,
   buildStockDiagnosisPrompt,
   buildThesisReviewPrompt,
   buildTradeBehaviorPrompt,
@@ -171,6 +184,10 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [quantModalOpen, setQuantModalOpen] = useState(false);
   const [quantInitialTab, setQuantInitialTab] = useState<QuantToolTab>('compare');
+  const [triggeredAlerts, setTriggeredAlerts] = useState<TriggeredAlertEvent[]>([]);
+  const [pendingBriefing, setPendingBriefing] = useState<'morning' | 'close' | null>(null);
+  const prevQuotesRef = useRef<Record<string, LiveQuote>>({});
+  const briefingDismissedRef = useRef<string>('');
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('appearance');
   const [mobileSettingsSection, setMobileSettingsSection] = useState<SettingsTab | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
@@ -1192,6 +1209,241 @@ export function App() {
     [appState, openRightPane, dispatchPrompt]
   );
 
+  // Phase 3: Alerts, Intraday Anomaly Attribution, Look-Through, Report Doc & Action Execution
+  const handleSaveAlertRule = useCallback(
+    async (rule: AlertRule) => {
+      const saved = await backend.saveAlertRule(rule);
+      setAppState(saved);
+      showToast(rule.id ? '预警规则已更新' : '已添加预警规则');
+    },
+    [showToast]
+  );
+
+  const handleDeleteAlertRule = useCallback(
+    async (id: string) => {
+      const saved = await backend.deleteAlertRule(id);
+      setAppState(saved);
+      showToast('已删除预警规则');
+    },
+    [showToast]
+  );
+
+  const handleExplainAnomalyAI = useCallback(
+    async (ev: TriggeredAlertEvent) => {
+      if (!appState) return;
+      if (!mobileMode && windowState.miniMode) {
+        await backend.setMiniMode(false);
+      }
+      await openRightPane('ai', ev.symbol || undefined);
+      const key = ev.symbol ? normalizeSymbolKey(ev.symbol) : '';
+      const prompt = buildAnomalyAttributionPrompt({
+        event: ev,
+        quote: key ? quotes[key] : undefined,
+        position: key ? summary.positions[key] : undefined,
+        investorProfile: appState.settings.investorProfile,
+        mcpAttached: Boolean(activeProvider?.enableMarketTools),
+      });
+      await dispatchPrompt(`异动归因：${ev.name}`, prompt, 'alert', ev.symbol || '');
+    },
+    [
+      appState,
+      mobileMode,
+      windowState.miniMode,
+      openRightPane,
+      quotes,
+      summary.positions,
+      activeProvider,
+      dispatchPrompt,
+    ]
+  );
+
+  const handleReviewLookthroughAI = useCallback(
+    async (report: PortfolioLookthroughReport) => {
+      if (!appState) return;
+      await openRightPane('ai');
+      const prompt = buildLookthroughReviewPrompt({
+        report,
+        investorProfile: appState.settings.investorProfile,
+      });
+      await dispatchPrompt('底层持仓穿透体检', prompt, 'portfolio', '');
+    },
+    [appState, openRightPane, dispatchPrompt]
+  );
+
+  const handleSendReportDoc = useCallback(
+    async (doc: AttachedReportDoc, question: string) => {
+      if (!appState) return;
+      const prompt = buildReportDocSummaryPrompt({
+        doc,
+        userQuestion: question,
+        item: selectedItem,
+        quote: selectedQuote,
+        position: selectedPosition,
+        investorProfile: appState.settings.investorProfile,
+      });
+      const title = question.trim() ? `研报问答：${doc.name}` : `文档速读：${doc.name}`;
+      await dispatchPrompt(
+        title.slice(0, 38),
+        prompt,
+        selectedItem ? 'stock' : 'chat',
+        selectedItem ? selectedItem.symbol : ''
+      );
+    },
+    [appState, selectedItem, selectedQuote, selectedPosition, dispatchPrompt]
+  );
+
+  const handleExecuteActionProposal = useCallback(
+    async (act: AIActionProposal) => {
+      if (!appState) return;
+      if (act.type === 'add_watchlist') {
+        await handleAddWatchlist({
+          symbol: act.symbol,
+          code: act.symbol.replace(/^(sh|sz|bj|hk|us|jj)/i, ''),
+          name: act.name,
+          market: act.market,
+          assetType: act.market === 'FUND' ? 'fund' : 'stock',
+          currency: act.market === 'HK' ? 'HKD' : act.market === 'US' ? 'USD' : 'CNY',
+          group: act.group || '默认自选',
+          note: '',
+          order: appState.watchlist.length,
+          addedAt: new Date().toISOString(),
+        });
+      } else if (act.type === 'record_transaction') {
+        await handleSaveTransaction({
+          id: '',
+          symbol: act.symbol,
+          name: act.name,
+          market: act.market,
+          type: act.txType,
+          shares: act.shares,
+          price: act.price,
+          amount: act.amount,
+          fee: act.fee,
+          currency: act.currency,
+          executedAt: act.executedAt,
+          note: act.note || '',
+        });
+      } else if (act.type === 'create_alert') {
+        await handleSaveAlertRule({
+          id: '',
+          symbol: act.symbol,
+          name: act.name,
+          kind: act.kind,
+          threshold: act.threshold,
+          enabled: true,
+          note: act.note || '',
+          createdAt: new Date().toISOString(),
+        });
+      }
+    },
+    [appState, handleSaveAlertRule]
+  );
+
+  const handleTriggerScheduledBriefing = useCallback(
+    async (kind: 'morning' | 'close') => {
+      if (!appState) return;
+      const today = new Date().toISOString().slice(0, 10);
+      setPendingBriefing(null);
+      const sched = appState.settings.briefingSchedule;
+      if (sched) {
+        void updateSettings({
+          briefingSchedule: {
+            ...sched,
+            ...(kind === 'morning' ? { lastMorningDate: today } : { lastCloseDate: today }),
+          },
+        });
+      }
+      await openRightPane('ai');
+      const prompt = buildScheduledBriefingPrompt({
+        kind,
+        indices,
+        watchlist: appState.watchlist,
+        quotes,
+        summary,
+        mcpAttached: Boolean(activeProvider?.enableMarketTools),
+        investorProfile: appState.settings.investorProfile,
+      });
+      await dispatchPrompt(
+        kind === 'morning' ? '每日盘前早报' : '每日收盘复盘',
+        prompt,
+        'market',
+        ''
+      );
+    },
+    [appState, updateSettings, openRightPane, indices, quotes, summary, activeProvider, dispatchPrompt]
+  );
+
+  // Evaluate custom alert rules and detect intraday anomalies whenever quotes update
+  useEffect(() => {
+    if (!appState || Object.keys(quotes).length === 0) return;
+    const ruleHits = evaluateAlertRules({
+      rules: appState.alerts ?? [],
+      quotes,
+      summary,
+    });
+    const anomalies = detectIntradayAnomalies({
+      watchlist: appState.watchlist,
+      quotes,
+      prevQuotes: prevQuotesRef.current,
+    });
+    prevQuotesRef.current = quotes;
+
+    const merged: TriggeredAlertEvent[] = [...ruleHits];
+    const seenSym = new Set(ruleHits.map((r) => normalizeSymbolKey(r.symbol)));
+    for (const a of anomalies) {
+      const k = normalizeSymbolKey(a.symbol);
+      if (!seenSym.has(k)) {
+        seenSym.add(k);
+        merged.push(a);
+      }
+    }
+    setTriggeredAlerts(merged);
+
+    if (ruleHits.length > 0) {
+      showToast(`预警触发：${ruleHits[0].headline}`);
+      const nowIso = new Date().toISOString();
+      for (const hit of ruleHits) {
+        if (!hit.ruleId) continue;
+        const rule = (appState.alerts ?? []).find((r) => r.id === hit.ruleId);
+        if (rule) {
+          void backend.saveAlertRule({ ...rule, lastTriggeredAt: nowIso }).then(setAppState).catch(() => {});
+        }
+      }
+    }
+  }, [quotes, summary, appState?.watchlist, appState?.alerts, showToast]);
+
+  // Lightweight 60s checker for scheduled morning / market-close briefing prompt
+  useEffect(() => {
+    const check = () => {
+      const sched = appState?.settings.briefingSchedule;
+      if (!sched?.enabled) {
+        setPendingBriefing(null);
+        return;
+      }
+      const now = new Date();
+      const day = now.getDay();
+      if (day === 0 || day === 6) return; // Skip weekends
+      const today = now.toISOString().slice(0, 10);
+      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const closeTime = sched.closeTime || '15:15';
+      const morningTime = sched.morningTime || '09:15';
+
+      if (hhmm >= closeTime && sched.lastCloseDate !== today && briefingDismissedRef.current !== `close:${today}`) {
+        setPendingBriefing('close');
+      } else if (
+        hhmm >= morningTime &&
+        hhmm < closeTime &&
+        sched.lastMorningDate !== today &&
+        briefingDismissedRef.current !== `morning:${today}`
+      ) {
+        setPendingBriefing('morning');
+      }
+    };
+    check();
+    const timer = setInterval(check, 60_000);
+    return () => clearInterval(timer);
+  }, [appState?.settings.briefingSchedule]);
+
   const handleSendChat = useCallback(
     async (text: string, includeSelectedContext: boolean) => {
       const ctx = includeSelectedContext ? buildSelectedContextSummary() : '';
@@ -1229,6 +1481,7 @@ export function App() {
         watchlist={appState.watchlist}
         quotes={quotes}
         summary={summary}
+        topAlert={triggeredAlerts[0] || null}
         hideAmounts={appState.settings.hideAmounts}
         alwaysOnTop={windowState.alwaysOnTop}
         refreshing={quotesLoading}
@@ -1250,6 +1503,7 @@ export function App() {
             setWindowState(next);
           }
         }}
+        onExplainAlertAI={(ev) => void handleExplainAnomalyAI(ev)}
         onMinimise={() => void backend.minimiseWindow()}
         onClose={() => void backend.closeWindow()}
       />
@@ -1384,6 +1638,17 @@ export function App() {
         setQuantModalOpen(true);
       }}
       onApplyPriceLevels={(levels) => void handleApplyPriceLevels(levels)}
+      onExecuteActionProposal={handleExecuteActionProposal}
+      onSendReportDoc={(doc, q) => void handleSendReportDoc(doc, q)}
+      activeAlertCount={triggeredAlerts.length}
+      pendingBriefing={pendingBriefing}
+      onTriggerScheduledBriefing={(k) => void handleTriggerScheduledBriefing(k)}
+      onDismissScheduledBriefing={() => {
+        if (pendingBriefing) {
+          briefingDismissedRef.current = `${pendingBriefing}:${new Date().toISOString().slice(0, 10)}`;
+          setPendingBriefing(null);
+        }
+      }}
       onSendMessage={(text, inc) => void handleSendChat(text, inc)}
       onCancelPrompt={() => void backend.cancelProviderPrompt()}
       onNewSession={() => void handleNewSession()}
@@ -1525,6 +1790,9 @@ export function App() {
         initialTab={quantInitialTab}
         watchlist={appState.watchlist}
         quotes={quotes}
+        summary={summary}
+        alerts={appState.alerts ?? []}
+        triggeredEvents={triggeredAlerts}
         selectedItem={selectedItem}
         onClose={() => setQuantModalOpen(false)}
         onRunCompareAI={(items) => void handleRunCompareAI(items)}
@@ -1544,6 +1812,10 @@ export function App() {
         }}
         onReviewScreenerAI={(q, rows) => void handleReviewScreenerAI(q, rows)}
         onReviewBacktestAI={(item, bt) => void handleReviewBacktestAI(item, bt)}
+        onSaveAlertRule={handleSaveAlertRule}
+        onDeleteAlertRule={handleDeleteAlertRule}
+        onExplainAnomalyAI={(ev) => void handleExplainAnomalyAI(ev)}
+        onReviewLookthroughAI={(rep) => void handleReviewLookthroughAI(rep)}
       />
 
       {!mobileMode && (

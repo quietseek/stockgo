@@ -113,6 +113,7 @@ func defaultState() model.AppState {
 			VisionProviderID: "",
 		},
 		Insights: []model.InsightRecord{},
+		Alerts:   []model.AlertRule{},
 	}
 }
 
@@ -197,6 +198,9 @@ func normalizeState(st model.AppState) model.AppState {
 	}
 	if st.Insights == nil {
 		st.Insights = []model.InsightRecord{}
+	}
+	if st.Alerts == nil {
+		st.Alerts = []model.AlertRule{}
 	}
 	if st.Settings.Theme == "" {
 		st.Settings.Theme = def.Settings.Theme
@@ -665,6 +669,50 @@ func (s *PortfolioService) DeleteInsight(id string) (model.AppState, error) {
 		}
 	}
 	s.state.Insights = filtered
+	return s.state, s.saveLocked()
+}
+
+// SaveAlertRule creates or updates an alert rule persisted in AppState.
+func (s *PortfolioService) SaveAlertRule(rule model.AlertRule) (model.AppState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if rule.ID == "" {
+		rule.ID = uuid.NewString()
+	}
+	if rule.CreatedAt == "" {
+		rule.CreatedAt = time.Now().Format(time.RFC3339)
+	}
+
+	replaced := false
+	for i, existing := range s.state.Alerts {
+		if existing.ID == rule.ID {
+			s.state.Alerts[i] = rule
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		s.state.Alerts = append([]model.AlertRule{rule}, s.state.Alerts...)
+	}
+	if len(s.state.Alerts) > 100 {
+		s.state.Alerts = s.state.Alerts[:100]
+	}
+	return s.state, s.saveLocked()
+}
+
+// DeleteAlertRule deletes an alert rule by ID.
+func (s *PortfolioService) DeleteAlertRule(id string) (model.AppState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	filtered := make([]model.AlertRule, 0, len(s.state.Alerts))
+	for _, r := range s.state.Alerts {
+		if r.ID != id {
+			filtered = append(filtered, r)
+		}
+	}
+	s.state.Alerts = filtered
 	return s.state, s.saveLocked()
 }
 
